@@ -792,51 +792,17 @@ function endReplay() {
   game.state = game.index + 1 < LEVELS.length ? "done" : "end";
   game.stateTime = 0;
 }
-// a puddle of goo left where a failed try splatted, flat against whatever it hit
-function drawPuddle(g, seed, t) {
-  const cx = g.x + SIZE / 2, cy = g.y + SIZE / 2;
-  const hard = (px, py) => "#^v=".includes(tileAt(Math.floor(px / T), Math.floor(py / T)));
-  // which way is the surface it landed on? (floor first, then ceiling, then the walls)
-  const tile = (px, py) => tileAt(Math.floor(px / T), Math.floor(py / T));
-  let ang = 0, px = cx, py = g.y + SIZE;
-  if (hard(cx, g.y + SIZE + 6)) { // floor (on spikes it sits on the spike tips)
-    ang = 0; py = Math.floor((g.y + SIZE + 6) / T) * T + (tile(cx, g.y + SIZE + 6) === "^" ? 14 : 0);
-  } else if (hard(cx, g.y - 6)) { // ceiling
-    ang = Math.PI; py = Math.floor((g.y - 6) / T) * T + T - (tile(cx, g.y - 6) === "v" ? 14 : 0);
-  }
-  else if (hard(g.x - 6, cy)) { ang = Math.PI / 2; px = Math.floor((g.x - 6) / T) * T + T; py = cy; }
-  else if (hard(g.x + SIZE + 6, cy)) { ang = -Math.PI / 2; px = Math.floor((g.x + SIZE + 6) / T) * T; py = cy; }
-  ctx.save();
-  ctx.translate(px, py); ctx.rotate(ang); // now "down" is into the surface
-  const w = 21, h = 9;
-  // the lumpy flat blob: a low dome with a few soft bumps that slowly wobble
-  ctx.beginPath();
-  ctx.moveTo(-w, 0);
-  for (let k = 0; k <= 20; k++) {
-    const u = k / 20, x = -w + u * 2 * w;
-    const bump = 1 + 0.12 * Math.sin(u * 9 + seed * 2) + 0.04 * Math.sin(t * 3 + u * 6);
-    ctx.lineTo(x, -h * Math.pow(Math.sin(u * Math.PI), 0.7) * bump);
-  }
-  ctx.closePath();
-  ctx.fillStyle = "#7fc22e"; ctx.fill();
-  ctx.lineWidth = 2.5; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
-  // a couple of droplets around it
-  ctx.fillStyle = "#7fc22e";
-  for (let k = 0; k < 3; k++) {
-    const dx = (rnd(seed, k + 7) - 0.5) * 2 * (w + 8), dr = 2 + rnd(k, seed + 3) * 2;
-    ctx.beginPath(); ctx.arc(dx, -dr, dr, 0, 7); ctx.fill(); ctx.stroke();
-  }
-  // a shine
-  ctx.fillStyle = "rgba(255,255,230,0.55)";
-  ctx.beginPath(); ctx.ellipse(-6, -h * 0.55, 5, 1.6, 0, 0, 7); ctx.fill();
-  ctx.restore();
-}
-
 function drawReplay(t) {
   const r = replay;
   attempts.forEach((a, n) => {
     const g = ghostAt(a, r.t);
-    if (a.died && r.popped.has(n)) { drawPuddle(g, n, t); return; } // where this try went splat, a goo puddle stays
+    if (a.died && r.popped.has(n)) { // a red X where this try went splat
+      const cx = g.x + SIZE / 2, cy = g.y + SIZE / 2;
+      ctx.strokeStyle = "rgba(200, 30, 30, 0.85)"; ctx.lineWidth = 4; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7); ctx.stroke();
+      ctx.lineCap = "butt";
+      return;
+    }
     if (a.died) { ctx.globalAlpha = 0.45; g.grip = 0.2; } // failed tries: pale and see-through
     drawSlime(t, g);
     ctx.globalAlpha = 1;
