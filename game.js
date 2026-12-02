@@ -29,6 +29,8 @@ addEventListener("keydown", (e) => {
   Sound.unlock();
 });
 addEventListener("keyup", (e) => { keys[e.code] = false; });
+// some browsers (Safari) only allow sound after a click or tap, so those turn it on too
+for (const ev of ["pointerdown", "touchend", "click"]) addEventListener(ev, () => Sound.unlock());
 const held = {
   left: () => keys.ArrowLeft || keys.KeyA,
   right: () => keys.ArrowRight || keys.KeyD,
@@ -50,8 +52,16 @@ const Sound = {
       limiter.threshold.value = -10; limiter.knee.value = 6; limiter.ratio.value = 8;
       this.sfx.connect(limiter).connect(this.ac.destination);
     }
-    if (this.ac.state === "suspended") this.ac.resume();
+    if (this.ac.state !== "running") {
+      this.ac.resume().then(() => {
+        // a silent blip helps Safari actually start, then a little "bloop" says sound is on
+        const b = this.ac.createBufferSource(); b.buffer = this.ac.createBuffer(1, 1, 22050); b.connect(this.ac.destination); b.start();
+        if (!this.greeted) { this.greeted = true; this.bloop(0, 300, 0.15, 0.08); }
+      }).catch(() => {});
+    }
   },
+  // is sound actually playing? (browsers block it until you click or press a key)
+  on() { return !!this.ac && this.ac.state === "running"; },
   tone(f0, f1, dur, type = "sine", vol = 0.15) {
     if (!this.ac || this.muted) return;
     const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
@@ -885,6 +895,7 @@ function draw() {
   uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
   uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
   if (Sound.muted) uglyText("MUTED (press M)", W - 16, 56, 16, "#fffbe0", "right", -0.02);
+  else if (!Sound.on()) uglyText("no sound? click the game", W - 16, 56, 16, "#fffbe0", "right", -0.02);
   if (game.stateTime < 6 && game.state === "playing") {
     ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
     uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
@@ -930,6 +941,7 @@ function drawTitle(t) {
   uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
   uglyText("↑ ↓ / ← → crawl while stuck     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
   if (Math.floor(t * 2) % 2) uglyText("press SPACE to start oozing", W / 2, 510, 26, "#fffbe0", "center", 0.02);
+  uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
 
 let last = performance.now();
