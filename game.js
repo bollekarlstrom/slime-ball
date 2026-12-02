@@ -43,7 +43,13 @@ const Sound = {
   muted: false,
   unlock() {
     if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
-    if (!this.sfx) { this.sfx = this.ac.createGain(); this.sfx.gain.value = 0.55; this.sfx.connect(this.ac.destination); } // softer sound effects
+    if (!this.sfx) {
+      // all sound effects go through a volume knob and a limiter (so loud splats don't crackle)
+      this.sfx = this.ac.createGain(); this.sfx.gain.value = 1.8;
+      const limiter = this.ac.createDynamicsCompressor();
+      limiter.threshold.value = -10; limiter.knee.value = 6; limiter.ratio.value = 8;
+      this.sfx.connect(limiter).connect(this.ac.destination);
+    }
     if (this.ac.state === "suspended") this.ac.resume();
   },
   tone(f0, f1, dur, type = "sine", vol = 0.15) {
@@ -141,13 +147,13 @@ const Sound = {
   // tiny wet "pat" while rolling along the ground
   pat() {
     if (!this.ac || this.muted) return;
-    this.squelch(0.07 + Math.random() * 0.04, 0.05, 700 + Math.random() * 500);
+    this.squelch(0.16 + Math.random() * 0.06, 0.06, 700 + Math.random() * 500);
   },
   // tiny sticky "tck" while crawling on walls and ceilings
   creep() {
     if (!this.ac || this.muted) return;
-    this.bloop(0, 140 + Math.random() * 120, 0.05, 0.04);
-    this.squelch(0.04, 0.04, 1500 + Math.random() * 600);
+    this.bloop(0, 140 + Math.random() * 120, 0.1, 0.04);
+    this.squelch(0.09, 0.04, 1500 + Math.random() * 600);
   },
   win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
 };
@@ -878,6 +884,7 @@ function draw() {
   const L = LEVELS[game.index];
   uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
   uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
+  if (Sound.muted) uglyText("MUTED (press M)", W - 16, 56, 16, "#fffbe0", "right", -0.02);
   if (game.stateTime < 6 && game.state === "playing") {
     ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
     uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
