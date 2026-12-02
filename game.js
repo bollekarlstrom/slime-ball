@@ -43,8 +43,8 @@ const Sound = {
   muted: false,
   unlock() {
     if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (!this.sfx) { this.sfx = this.ac.createGain(); this.sfx.gain.value = 0.55; this.sfx.connect(this.ac.destination); } // softer sound effects
     if (this.ac.state === "suspended") this.ac.resume();
-    Music.start(this.ac);
   },
   tone(f0, f1, dur, type = "sine", vol = 0.15) {
     if (!this.ac || this.muted) return;
@@ -54,7 +54,7 @@ const Sound = {
     o.frequency.exponentialRampToValueAtTime(f1, t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(this.ac.destination);
+    o.connect(g).connect(this.sfx);
     o.start(t); o.stop(t + dur);
   },
   squelch(vol = 0.25, dur = 0.15, freq = 700) {
@@ -68,13 +68,13 @@ const Sound = {
     f.frequency.setValueAtTime(freq, t);
     f.frequency.exponentialRampToValueAtTime(120, t + dur);
     g.gain.value = vol;
-    src.connect(f).connect(g).connect(this.ac.destination);
+    src.connect(f).connect(g).connect(this.sfx);
     src.start(t);
   },
   jump() { this.tone(180, 520, 0.16, "sine", 0.18); },
   land(v) { this.squelch(Math.min(0.35, v / 2500), 0.12, 500); },
   stick() { this.squelch(0.3, 0.1, 1400); this.tone(300, 120, 0.08, "triangle", 0.08); },
-  slip() { this.tone(400, 90, 0.35, "sawtooth", 0.05); },
+  slip() { this.tone(400, 120, 0.35, "triangle", 0.08); },
   // --- wet building blocks, scheduled `at` seconds from now ---
   // a bubble popping: a quick sine that slides UP (that's what makes it sound wet)
   bloop(at, f, vol = 0.12, dur = 0.06) {
@@ -85,7 +85,7 @@ const Sound = {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(ac.destination);
+    o.connect(g).connect(this.sfx);
     o.start(t); o.stop(t + dur + 0.02);
   },
   // gurgly noise: a narrow filter sweeps through noise and wobbles fast, like goo sloshing
@@ -104,7 +104,7 @@ const Sound = {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(ac.destination);
+    src.connect(f).connect(g).connect(this.sfx);
     src.start(t); lfo.start(t); lfo.stop(t + dur);
   },
   // a low wobbly "glorp" that sinks down
@@ -119,7 +119,7 @@ const Sound = {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(ac.destination);
+    o.connect(g).connect(this.sfx);
     o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
   },
   // SPLORCH: a wet smack, a sinking glorp, a sloshy gurgle, lots of popping bubbles, then drips
@@ -138,7 +138,7 @@ const Sound = {
     this.slosh(0, 0.35, 160, 1400, 0.35, 18);
     for (let i = 0; i < 6; i++) this.bloop(i * 0.05, 200 + i * 90, 0.08, 0.05);
   },
-  win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.18, "square", 0.06), d)); },
+  win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
 };
 
 // ---- the level ----------------------------------------------------------
@@ -151,6 +151,7 @@ function loadLevel(i) {
   cols = Math.max(...L.map.map((r) => r.length));
   level = L.map.map((r) => r.padEnd(cols, ".").split(""));
   stains = [];
+  if (typeof popups !== "undefined") popups.length = 0;
   if (typeof hangers !== "undefined") hangers.length = 0;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -284,7 +285,10 @@ function updateSlime(dt) {
     if (Math.random() < dt * 6) drips.push({ x: s.x + Math.random() * SIZE, y: wall ? s.y + SIZE : s.y + SIZE - 4, vy: 0, life: 2 });
 
     const goingUp = s.vy < 0;
+    const bx = s.x, by = s.y;
     moveSlime(dt);
+    s.stepDist = (s.stepDist || 0) + Math.hypot(s.x - bx, s.y - by);
+    if (s.stepDist > 22) { s.stepDist = 0; Sound.creep(); }
     const t = touching();
 
     if (s.jumpBuffer > 0) { // leap off
@@ -331,7 +335,12 @@ function updateSlime(dt) {
     }
 
     const fallSpeed = s.vy;
+    const bx = s.x;
     const hit = moveSlime(dt);
+    if (s.onGround) {
+      s.stepDist = (s.stepDist || 0) + Math.abs(s.x - bx);
+      if (s.stepDist > 30) { s.stepDist = 0; Sound.pat(); }
+    }
     const t = touching();
     const wasGround = s.onGround;
     s.onGround = t.floor;
@@ -729,7 +738,7 @@ function update(dt) {
   boil = Math.floor(game.time * 7) % 3;
   game.shake = Math.max(0, game.shake - dt);
   const go = pressed.Space || pressed.Enter;
-  if (pressed.KeyM) { Sound.muted = !Sound.muted; Music.setMuted(Sound.muted); }
+  if (pressed.KeyM) { Sound.muted = !Sound.muted; }
 
   if (game.state === "title") { if (go) { game.deaths = 0; game.start(0); } }
   else if (game.state === "done") { if (go && game.stateTime > 0.5) game.start(game.index + 1); }
