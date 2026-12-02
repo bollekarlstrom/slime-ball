@@ -14,8 +14,8 @@ const AIR_ACCEL = 1600;
 const GROUND_ACCEL = 2400;
 const JUMP = 680;
 const CRAWL = 200;          // speed while stuck to a wall or ceiling
-const GRIP_TIME = 4.5;      // seconds you can hang on before you slide off
-const GRIP_REFILL = 3;      // grip regained per second on the ground (1 = full)
+const GRIP_TIME = 3.0;      // seconds you can hang on before you slide off
+const GRIP_REFILL = 1.5;     // grip regained per second on the ground (1 = full)
 const BOUNCE = 0.38;        // how much a hard landing bounces you back up
 const SIZE = 24;            // the slime's hitbox
 
@@ -393,7 +393,7 @@ function updateSlime(dt) {
     const ch = tileAt(c, r);
     if (ch !== "^" && ch !== "v") continue;
     // forgiving hitboxes: only the pointy tips hurt
-    const box = ch === "^" ? { x: c * T + 7, y: r * T + 18, w: T - 14, h: T - 18 } : { x: c * T + 7, y: r * T, w: T - 14, h: T - 18 };
+    const box = ch === "^" ? { x: c * T + 5, y: r * T + 14, w: T - 10, h: T - 14 } : { x: c * T + 5, y: r * T, w: T - 10, h: T - 14 };
     if (overlap(s.x, s.y, SIZE, SIZE, box)) return die();
   }
   // the drain
