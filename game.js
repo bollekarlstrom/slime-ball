@@ -173,6 +173,7 @@ function loadLevel(i) {
   }
   bgCanvas = makeBackground(cols * T, rows * T, i);
   checkpoint = null;
+  attempts = []; curAttempt = []; recClock = 0; replay = null;
   spawn();
 }
 
@@ -266,6 +267,7 @@ function unstick(slipped) {
 
 function updateSlime(dt) {
   const s = slime;
+  if (!s.dead) recordFrame(dt);
   if (s.dead) {
     s.deadTimer -= dt;
     if (s.deadTimer <= 0) { spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
@@ -415,6 +417,7 @@ function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 function die() {
   const s = slime;
   if (s.dead) return;
+  recordFrame(0, true); endAttempt(true);
   s.dead = true; s.deadTimer = 1.5; s.stuck = null;
   game.deaths++;
   Sound.die();
@@ -605,8 +608,7 @@ function drawExit(t) {
   ctx.save(); ctx.translate(cx, b.y - 22); ctx.rotate(-0.12); ctx.fillText("EXIT?", 0, 0); ctx.restore();
 }
 
-function drawSlime(t) {
-  const s = slime;
+function drawSlime(t, s = slime) {
   if (s.dead) return;
   const cx = s.x + SIZE / 2;
   // stick to the surface you're on: squash toward it
@@ -663,7 +665,7 @@ function drawSlime(t) {
   ctx.stroke();
 
   // grip meter, only while hanging on (or recovering)
-  if (s.stuck || grip < 1) {
+  if (!s.ghost && (s.stuck || grip < 1)) {
     const bw = 34, bx = cx - bw / 2, by = s.y - 16;
     ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(bx - 2, by - 2, bw + 4, 8);
     ctx.fillStyle = grip > 0.5 ? "#7ee03a" : grip > 0.25 ? "#e8c832" : (Math.floor(t * 10) % 2 ? "#e03a3a" : "#ff9a9a");
@@ -726,9 +728,74 @@ function uglyText(str, x, y, size, color = "#f4e04a", align = "center", tilt = 0
   ctx.restore();
 }
 
+// ---- replay: every attempt is recorded so you can watch your mistakes ----
+const REC_HZ = 30;          // snapshots per second
+const REPLAY_MAX = 8;       // the replay never takes longer than this many seconds
+let attempts = [], curAttempt = [], recClock = 0, replay = null;
+const STUCK_CODES = [null, "left", "right", "ceil"];
+
+function recordFrame(dt, force) {
+  recClock += dt;
+  if (force) recClock = Math.max(recClock, 1 / REC_HZ);
+  while (recClock >= 1 / REC_HZ) {
+    recClock -= 1 / REC_HZ;
+    const s = slime;
+    curAttempt.push([s.x, s.y, s.sx, s.sy, STUCK_CODES.indexOf(s.stuck), s.face, s.vx, s.vy]);
+  }
+}
+function endAttempt(died) {
+  if (curAttempt.length) attempts.push({ frames: curAttempt, died });
+  curAttempt = []; recClock = 0;
+}
+function startReplay() {
+  const len = Math.max(...attempts.map((a) => a.frames.length)) / REC_HZ; // seconds
+  replay = { t: 0, len, speed: Math.max(2, len / REPLAY_MAX), popped: new Set(), after: 0 };
+}
+// where attempt `a` was at replay time t (smoothly in between snapshots)
+function ghostAt(a, t) {
+  const f = a.frames, k = Math.min(f.length - 1, t * REC_HZ), i = Math.floor(k), j = Math.min(f.length - 1, i + 1), u = k - i;
+  const A = f[i], B = f[j];
+  return { x: A[0] + (B[0] - A[0]) * u, y: A[1] + (B[1] - A[1]) * u, sx: A[2], sy: A[3], stuck: STUCK_CODES[A[4]],
+    face: A[5], vx: A[6], vy: A[7], grip: 1, dead: false, ghost: true };
+}
+function updateReplay(dt) {
+  const r = replay;
+  r.t += dt * r.speed;
+  attempts.forEach((a, n) => {
+    if (!a.died || r.popped.has(n) || r.t < a.frames.length / REC_HZ) return;
+    r.popped.add(n); // this ghost splats where you died
+    const g = ghostAt(a, r.t);
+    splat(g.x + SIZE / 2, g.y + SIZE / 2, 25, 300, 2, 6);
+    Sound.squelch(0.12, 0.12, 800 + Math.random() * 500);
+  });
+  if (r.t >= r.len) r.after += dt;
+  if (r.after > 0.8 || ((pressed.Space || pressed.Enter) && game.stateTime > 0.3)) endReplay();
+}
+function endReplay() {
+  replay = null;
+  game.state = game.index + 1 < LEVELS.length ? "done" : "end";
+  game.stateTime = 0;
+}
+function drawReplay(t) {
+  const r = replay;
+  attempts.forEach((a, n) => {
+    const g = ghostAt(a, r.t);
+    if (a.died && r.popped.has(n)) { // a red X where this try went splat
+      const cx = g.x + SIZE / 2, cy = g.y + SIZE / 2;
+      ctx.strokeStyle = "rgba(200, 30, 30, 0.85)"; ctx.lineWidth = 4; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7); ctx.stroke();
+      ctx.lineCap = "butt";
+      return;
+    }
+    if (a.died) { ctx.globalAlpha = 0.45; g.grip = 0.2; } // failed tries: pale and see-through
+    drawSlime(t, g);
+    ctx.globalAlpha = 1;
+  });
+}
+
 // ---- the game -----------------------------------------------------------
 const game = {
-  state: "title", // title | playing | done | end
+  state: "title", // title | playing | replay | done | end
   index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
   start(i) {
     this.index = i;
@@ -738,7 +805,9 @@ const game = {
   finishLevel() {
     if (this.state !== "playing") return;
     Sound.win();
-    this.state = this.index + 1 < LEVELS.length ? "done" : "end";
+    recordFrame(0, true); endAttempt(false);
+    startReplay();
+    this.state = "replay";
     this.stateTime = 0;
   },
 };
@@ -754,6 +823,7 @@ function update(dt) {
   if (game.state === "title") { if (go) { game.deaths = 0; game.start(0); } }
   else if (game.state === "done") { if (go && game.stateTime > 0.5) game.start(game.index + 1); }
   else if (game.state === "end") { if (go && game.stateTime > 0.8) game.state = "title"; }
+  else if (game.state === "replay") { updateReplay(dt); updateGoo(dt); }
   else {
     if (pressed.KeyR) die();
     updateSlime(dt);
@@ -769,8 +839,9 @@ function draw() {
 
   // camera follows the slime; small levels sit in the middle
   const lw = cols * T, lh = rows * T;
-  const tx = lw <= W ? (lw - W) / 2 : Math.max(0, Math.min(lw - W, slime.x + SIZE / 2 - W / 2));
-  const ty = lh <= H ? (lh - H) / 2 : Math.max(0, Math.min(lh - H, slime.y + SIZE / 2 - H / 2));
+  const focus = replay ? ghostAt(attempts[attempts.length - 1], replay.t) : slime;
+  const tx = lw <= W ? (lw - W) / 2 : Math.max(0, Math.min(lw - W, focus.x + SIZE / 2 - W / 2));
+  const ty = lh <= H ? (lh - H) / 2 : Math.max(0, Math.min(lh - H, focus.y + SIZE / 2 - H / 2));
   camX += (tx - camX) * 0.12; camY += (ty - camY) * 0.12;
   const shx = game.shake > 0 ? (Math.random() - 0.5) * 10 : 0, shy = game.shake > 0 ? (Math.random() - 0.5) * 10 : 0;
 
@@ -780,7 +851,7 @@ function draw() {
   drawExit(t);
   drawTiles(camX, camY);
   drawGoo();
-  drawSlime(t);
+  if (replay) drawReplay(t); else drawSlime(t);
   ctx.restore();
 
   // goo splattered on the screen
@@ -811,6 +882,13 @@ function draw() {
     ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
     uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
     ctx.globalAlpha = 1;
+  }
+  if (replay) {
+    if (Math.floor(t * 3) % 2) { ctx.fillStyle = "#e03a3a"; ctx.beginPath(); ctx.arc(W / 2 - 78, 66, 8, 0, 7); ctx.fill(); }
+    uglyText(`REPLAY  x${Math.round(replay.speed)}`, W / 2 + 6, 76, 26, "#fffbe0", "center", -0.02);
+    const fails = attempts.filter((a) => a.died).length;
+    uglyText(fails ? `${fails} splat${fails > 1 ? "s" : ""} before you made it` : "no splats! perfectly disgusting", W / 2, H - 46, 20, "#ff9a7a", "center", 0.02);
+    uglyText("SPACE to skip", W / 2, H - 18, 16, "#fffbe0");
   }
   if (game.state === "done") {
     ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
