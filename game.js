@@ -197,13 +197,15 @@ function tileAt(c, r) {
   if (c < 0 || r < 0 || c >= cols || r >= rows) return "#";
   return level[r][c];
 }
-const solidAt = (px, py) => tileAt(Math.floor(px / T), Math.floor(py / T)) === "#";
+// "<" and ">" are wall blocks with spikes sticking out of one side
+const isSolid = (ch) => ch === "#" || ch === "<" || ch === ">";
+const solidAt = (px, py) => isSolid(tileAt(Math.floor(px / T), Math.floor(py / T)));
 
 // does a box overlap any wall?
 function boxHitsWall(x, y, w, h) {
   const c0 = Math.floor(x / T), c1 = Math.floor((x + w - 0.01) / T);
   const r0 = Math.floor(y / T), r1 = Math.floor((y + h - 0.01) / T);
-  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (tileAt(c, r) === "#") return true;
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (isSolid(tileAt(c, r))) return true;
   return false;
 }
 
@@ -403,18 +405,24 @@ function updateSlime(dt) {
   else if (s.stuck) { s.sx = Math.min(s.sx, 0.8); s.sy = Math.max(s.sy, 1.15); }
 
   // spikes
-  const c0 = Math.floor(s.x / T), c1 = Math.floor((s.x + SIZE) / T);
+  const c0 = Math.floor(s.x / T) - 1, c1 = Math.floor((s.x + SIZE) / T) + 1;
   const r0 = Math.floor(s.y / T), r1 = Math.floor((s.y + SIZE) / T);
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-    const ch = tileAt(c, r);
-    if (ch !== "^" && ch !== "v") continue;
-    // forgiving hitboxes: only the pointy tips hurt
-    const box = ch === "^" ? { x: c * T + 5, y: r * T + 14, w: T - 10, h: T - 14 } : { x: c * T + 5, y: r * T, w: T - 10, h: T - 14 };
-    if (overlap(s.x, s.y, SIZE, SIZE, box)) return die();
+    const box = spikeBox(tileAt(c, r), c, r);
+    if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return die();
   }
   // the drain
   if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
   if (s.y > rows * T + 100) die();
+}
+
+// the part of a spike tile that hurts (forgiving: only the pointy tips)
+function spikeBox(ch, c, r) {
+  if (ch === "^") return { x: c * T + 5, y: r * T + 14, w: T - 10, h: T - 14 };
+  if (ch === "v") return { x: c * T + 5, y: r * T, w: T - 10, h: T - 14 };
+  if (ch === ">") return { x: c * T + T, y: r * T + 6, w: 9, h: T - 12 }; // spikes poking out of the wall's right side
+  if (ch === "<") return { x: c * T - 9, y: r * T + 6, w: 9, h: T - 12 }; // ...and out of its left side
+  return null;
 }
 
 // standing here is safe if there are no spikes right next to you
@@ -422,7 +430,7 @@ function safeSpot(x, y) {
   const c0 = Math.floor(x / T) - 1, c1 = Math.floor((x + SIZE) / T) + 1, r = Math.floor((y + SIZE / 2) / T);
   for (let c = c0; c <= c1; c++) for (let rr = r - 1; rr <= r + 1; rr++) {
     const ch = tileAt(c, rr);
-    if (ch === "^" || ch === "v") return false;
+    if ("^v<>".includes(ch)) return false;
   }
   return true;
 }
@@ -534,7 +542,7 @@ function makeBackground(w, h, n) {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const g = c.getContext("2d");
-  const palettes = [["#c9c255", "#8f9a3a"], ["#c98f9f", "#7d5a6e"], ["#8fb7a4", "#5e6f4b"], ["#a8b4c9", "#4f5a6e"], ["#b5d06a", "#5d7a2a"], ["#c9a06a", "#6e4f33"]];
+  const palettes = [["#c9c255", "#8f9a3a"], ["#c98f9f", "#7d5a6e"], ["#8fb7a4", "#5e6f4b"], ["#a8b4c9", "#4f5a6e"], ["#b5d06a", "#5d7a2a"], ["#c9a06a", "#6e4f33"], ["#b0a0c9", "#5a4a6e"]];
   const [a, b] = palettes[n % palettes.length];
   const grad = g.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, a); grad.addColorStop(1, b);
@@ -570,17 +578,29 @@ function drawTiles(camX, camY) {
   const r0 = Math.max(0, Math.floor(camY / T)), r1 = Math.min(rows - 1, Math.floor((camY + H) / T));
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const ch = level[r][c], x = c * T, y = r * T, seed = c * 31 + r * 17;
-    if (ch === "#") {
+    if (isSolid(ch)) {
       const shade = 100 + rnd(c, r) * 30;
       ctx.fillStyle = `rgb(${shade + 15}, ${shade}, ${shade - 35})`;
       wobblyRect(x, y, T, T, seed, 1.5); ctx.fill();
       ctx.fillStyle = "rgba(60, 40, 20, 0.35)";
       for (let k = 0; k < 3; k++) ctx.fillRect(x + rnd(seed, k) * 26, y + rnd(seed, k + 5) * 26, 4, 3);
       // grass-ish fuzz on top edges, lumpy shading on the bottom
-      if (tileAt(c, r - 1) !== "#") { ctx.fillStyle = "#6b8f22"; wobblyRect(x, y - 3, T, 7, seed + 3, 2); ctx.fill(); }
-      if (tileAt(c, r + 1) !== "#") { ctx.fillStyle = "rgba(40,25,10,0.4)"; ctx.fillRect(x, y + T - 5, T, 5); }
+      if (!isSolid(tileAt(c, r - 1))) { ctx.fillStyle = "#6b8f22"; wobblyRect(x, y - 3, T, 7, seed + 3, 2); ctx.fill(); }
+      if (!isSolid(tileAt(c, r + 1))) { ctx.fillStyle = "rgba(40,25,10,0.4)"; ctx.fillRect(x, y + T - 5, T, 5); }
       ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5;
       wobblyRect(x, y, T, T, seed, 1.5); ctx.stroke();
+      if (ch !== "#") { // spikes sticking out of the side of this block
+        const fx = ch === ">" ? x + T : x, d = ch === ">" ? 1 : -1;
+        ctx.fillStyle = "#d8d8c8"; ctx.strokeStyle = "#5a1010"; ctx.lineWidth = 2;
+        for (let k = 0; k < 3; k++) {
+          const by = y + k * 10.6, j = (rnd(seed + k, boil) - 0.5) * 3;
+          ctx.beginPath(); ctx.moveTo(fx, by); ctx.lineTo(fx + d * (13 + j), by + 5.3 + j); ctx.lineTo(fx, by + 10.6);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = "#9a1d1d"; // a bit of red on the tips. gross.
+          ctx.beginPath(); ctx.arc(fx + d * (10 + j), by + 5.3 + j, 2, 0, 7); ctx.fill();
+          ctx.fillStyle = "#d8d8c8";
+        }
+      }
     } else if (ch === "=") { // a rickety jump-through plank
       ctx.fillStyle = "#a0773c"; wobblyRect(x, y, T, 11, seed, 1.5); ctx.fill();
       ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5; wobblyRect(x, y, T, 11, seed, 1.5); ctx.stroke();
@@ -588,17 +608,21 @@ function drawTiles(camX, camY) {
       if (tileAt(c - 1, r) !== "=") { ctx.strokeStyle = "rgba(60,40,20,0.6)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 4, y + 11); ctx.lineTo(x + 1, y + 20); ctx.stroke(); }
       if (tileAt(c + 1, r) !== "=") { ctx.strokeStyle = "rgba(60,40,20,0.6)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + T - 4, y + 11); ctx.lineTo(x + T - 1, y + 22); ctx.stroke(); }
     } else if (ch === "^" || ch === "v") {
+      // every spike tile is drawn like "^", just turned to point the right way
+      ctx.save();
+      ctx.translate(x + T / 2, y + T / 2);
+      ctx.rotate(ch === "v" ? Math.PI : 0);
+      const lx = -T / 2, ly = -T / 2;
       ctx.fillStyle = "#d8d8c8"; ctx.strokeStyle = "#5a1010"; ctx.lineWidth = 2;
       for (let k = 0; k < 3; k++) {
-        const bx = x + k * 10.6, j = (rnd(seed + k, boil) - 0.5) * 3;
-        ctx.beginPath();
-        if (ch === "^") { ctx.moveTo(bx, y + T); ctx.lineTo(bx + 5.3 + j, y + 10 + j); ctx.lineTo(bx + 10.6, y + T); }
-        else { ctx.moveTo(bx, y); ctx.lineTo(bx + 5.3 + j, y + T - 10 + j); ctx.lineTo(bx + 10.6, y); }
+        const bx = lx + k * 10.6, j = (rnd(seed + k, boil) - 0.5) * 3;
+        ctx.beginPath(); ctx.moveTo(bx, ly + T); ctx.lineTo(bx + 5.3 + j, ly + 10 + j); ctx.lineTo(bx + 10.6, ly + T);
         ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = "#9a1d1d"; // a bit of red on the tips. gross.
-        ctx.beginPath(); ctx.arc(bx + 5.3 + j, ch === "^" ? y + 13 + j : y + T - 13 + j, 2, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx + 5.3 + j, ly + 13 + j, 2, 0, 7); ctx.fill();
         ctx.fillStyle = "#d8d8c8";
       }
+      ctx.restore();
     }
   }
 }
