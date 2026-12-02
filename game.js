@@ -138,6 +138,17 @@ const Sound = {
     this.slosh(0, 0.35, 160, 1400, 0.35, 18);
     for (let i = 0; i < 6; i++) this.bloop(i * 0.05, 200 + i * 90, 0.08, 0.05);
   },
+  // tiny wet "pat" while rolling along the ground
+  pat() {
+    if (!this.ac || this.muted) return;
+    this.squelch(0.07 + Math.random() * 0.04, 0.05, 700 + Math.random() * 500);
+  },
+  // tiny sticky "tck" while crawling on walls and ceilings
+  creep() {
+    if (!this.ac || this.muted) return;
+    this.bloop(0, 140 + Math.random() * 120, 0.05, 0.04);
+    this.squelch(0.04, 0.04, 1500 + Math.random() * 600);
+  },
   win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
 };
 
