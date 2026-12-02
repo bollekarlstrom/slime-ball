@@ -649,11 +649,11 @@ function drawSlime(t, s = slime) {
   ctx.closePath();
   // the slime goes pale and sickly as its grip runs out
   const g1 = Math.round(170 + 50 * grip), r1 = Math.round(150 - 60 * grip), b1 = Math.round(60 - 20 * grip);
-  ctx.fillStyle = `rgb(${r1}, ${g1}, ${b1})`;
+  ctx.fillStyle = s.white ? "#f2f2ea" : `rgb(${r1}, ${g1}, ${b1})`; // white = a finished failed try in the replay
   ctx.fill();
-  ctx.lineWidth = 3; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = s.white ? "#8f8f86" : "#2f4a0c"; ctx.stroke();
   // blotches and a shine
-  ctx.fillStyle = "rgba(60, 110, 10, 0.45)";
+  ctx.fillStyle = s.white ? "rgba(150, 150, 140, 0.4)" : "rgba(60, 110, 10, 0.45)";
   ctx.beginPath(); ctx.arc(ox - 6, oy + 6, 4, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.arc(ox + 7, oy + 8, 2.5, 0, 7); ctx.fill();
   ctx.fillStyle = "rgba(255,255,230,0.6)";
@@ -796,11 +796,9 @@ function drawReplay(t) {
   const r = replay;
   attempts.forEach((a, n) => {
     const g = ghostAt(a, r.t);
-    if (a.died && r.popped.has(n)) { // a red X where this try went splat
-      const cx = g.x + SIZE / 2, cy = g.y + SIZE / 2;
-      ctx.strokeStyle = "rgba(200, 30, 30, 0.85)"; ctx.lineWidth = 4; ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy + 7); ctx.moveTo(cx + 7, cy - 7); ctx.lineTo(cx - 7, cy + 7); ctx.stroke();
-      ctx.lineCap = "butt";
+    if (a.died && r.popped.has(n)) { // where this try went splat, it stays as a white slime ball
+      g.white = true; g.dead = false; g.stuck = null; g.sx = 1.15; g.sy = 0.85; g.vx = 0; g.vy = 0;
+      drawSlime(t, g);
       return;
     }
     if (a.died) { ctx.globalAlpha = 0.45; g.grip = 0.2; } // failed tries: pale and see-through
