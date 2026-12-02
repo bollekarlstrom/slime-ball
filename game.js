@@ -277,6 +277,11 @@ function stick(side) {
   if (side === "ceil") { s.sx = 1.35; s.sy = 0.65; } else { s.sx = 0.6; s.sy = 1.35; }
 }
 
+// leap off a wall, up and away from it (side: -1 = wall on the left, 1 = on the right)
+function wallJump(side) {
+  const s = slime;
+  s.vx = -side * 330; s.vy = -JUMP * 0.88; s.wallJumping = true;
+}
 function unstick(slipped) {
   slime.stuck = null;
   slime.detachTimer = 0.18;
@@ -325,7 +330,7 @@ function updateSlime(dt) {
     if (s.jumpBuffer > 0) { // leap off
       s.jumpBuffer = 0;
       unstick(false);
-      if (wall) { s.vx = -side * 330; s.vy = -JUMP * 0.88; } else { s.vy = 60; }
+      if (wall) wallJump(side); else s.vy = 60;
       s.sx = 0.7; s.sy = 1.3;
       Sound.jump();
     } else if (wall && t.ceil && held.up()) { // round the corner: wall -> ceiling
@@ -334,6 +339,7 @@ function updateSlime(dt) {
       s.stuck = dir < 0 ? "left" : "right"; s.sx = 0.7; s.sy = 1.3; addStain(s.stuck);
     } else if (wall && dir === -side) { // let go by pushing away
       unstick(false); s.vx = dir * 120;
+      s.wallGrace = 0.2; s.wallSide = side; // pressed the arrow a moment before SPACE? still a wall jump
     } else if (!wall && held.down()) {
       unstick(false); s.vy = 40;
     } else if (wall && !(side < 0 ? t.left : t.right)) {
@@ -356,10 +362,17 @@ function updateSlime(dt) {
     if (s.vx < target) s.vx = Math.min(target, s.vx + accel * dt);
     else if (s.vx > target) s.vx = Math.max(target, s.vx - accel * dt);
     s.vy = Math.min(900, s.vy + GRAVITY * dt);
-    if (!held.up() && !keys.Space && s.vy < -200 && !s.bouncing) s.vy += GRAVITY * dt * 1.2; // short hop
+    if (!held.up() && !keys.Space && s.vy < -200 && !s.bouncing && !s.wallJumping) s.vy += GRAVITY * dt * 1.2; // short hop (not for wall jumps: those always go full height)
 
     s.coyote = s.onGround ? 0.1 : s.coyote - dt;
-    if (s.jumpBuffer > 0 && s.coyote > 0) {
+    s.wallGrace = (s.wallGrace || 0) - dt;
+    if (s.vy >= 0) s.wallJumping = false;
+    if (s.jumpBuffer > 0 && s.wallGrace > 0) {
+      s.jumpBuffer = 0; s.wallGrace = 0;
+      wallJump(s.wallSide);
+      s.sx = 0.7; s.sy = 1.3;
+      Sound.jump();
+    } else if (s.jumpBuffer > 0 && s.coyote > 0) {
       s.vy = -JUMP; s.jumpBuffer = 0; s.coyote = 0; s.bouncing = false;
       s.sx = 0.7; s.sy = 1.35;
       Sound.jump();
