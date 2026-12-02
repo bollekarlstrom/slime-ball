@@ -3,6 +3,7 @@
 //   >  wall with spikes on its right side   <  wall with spikes on its left side
 //   =  plank you can jump up through (↓ drops back down)
 //   S  start       E  exit (the drain)
+// movers: moving spiky balls, [col, row, col2, row2, seconds there and back, phase 0..1 (optional)]
 // Rows can be different lengths; short rows are filled with empty space.
 // Everything outside the map counts as wall.
 
@@ -10,6 +11,7 @@ const LEVELS = [
   {
     name: "Gross Beginnings",
     hint: "Jump into a wall to stick to it. Arrows crawl. Touch the ground to refill your grip!",
+    movers: [[12, 9, 16, 9, 3.0]],
     map: [
       "########################################",
       "#......................................#",
@@ -33,6 +35,7 @@ const LEVELS = [
   {
     name: "The Floor Is Pointy",
     hint: "Jump up and grab the ceiling, crawl with arrows. Rest on the pillars!",
+    movers: [[17, 4, 17, 7, 2.2], [25, 4, 25, 7, 2.6, 0.5]],
     map: [
       "##############################################",
       "##############################################",
@@ -50,6 +53,7 @@ const LEVELS = [
   {
     name: "Pillars of Filth",
     hint: "Spikes on the ceiling! Drop down onto the pillars, then jump back up.",
+    movers: [[16, 1, 16, 4, 2.0], [30, 1, 30, 4, 2.4, 0.3]],
     map: [
       "##################################################",
       "#.vvvv..vvv...........vv..................vvv....#",
@@ -69,6 +73,7 @@ const LEVELS = [
   {
     name: "Up The Drainpipe",
     hint: "Jump UP through the planks. Don't look down!",
+    movers: [[2, 14, 17, 14, 3.6], [6, 8, 17, 8, 3.0, 0.5]],
     map: [
       "####################",
       "#..................#",
@@ -96,6 +101,7 @@ const LEVELS = [
   {
     name: "Snot Tunnel",
     hint: "Spikes on the ceiling too! Don't jump under them. Drop with ↓ in time.",
+    movers: [[17, 8, 17, 4, 2.0], [31, 8, 31, 4, 2.4, 0.3]],
     map: [
       "##################################################",
       "##################################################",
@@ -141,6 +147,7 @@ const LEVELS = [
   {
     name: "The Grand Sewer",
     hint: "Planks, pillars, ceiling. Everything you've learned. Rest when you can!",
+    movers: [[26, 1, 26, 10, 2.6], [35, 1, 35, 10, 3.0, 0.5]],
     map: [
        "########################################################",
       "#......................................................#",

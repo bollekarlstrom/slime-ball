@@ -170,6 +170,7 @@ const Sound = {
 
 // ---- the level ----------------------------------------------------------
 let level, cols, rows, exitBox, startX, startY, stains, bgCanvas;
+let movers = [], levelTime = 0; // moving spiky balls, and the clock that moves them
 let checkpoint = null; // the last safe spot you stood on; you come back there after a splat
 
 function loadLevel(i) {
@@ -188,6 +189,10 @@ function loadLevel(i) {
     }
   }
   bgCanvas = makeBackground(cols * T, rows * T, i);
+  // moving spiky balls: [col, row, col2, row2, seconds for a full trip there and back, phase 0..1]
+  movers = (L.movers || []).map(([c0, r0, c1, r1, period, phase = 0]) => ({
+    x0: c0 * T + T / 2, y0: r0 * T + T / 2, x1: c1 * T + T / 2, y1: r1 * T + T / 2, period, phase }));
+  levelTime = 0;
   checkpoint = null;
   attempts = []; curAttempt = []; recClock = 0; replay = null;
   spawn();
@@ -424,6 +429,7 @@ function updateSlime(dt) {
     const box = spikeBox(tileAt(c, r), c, r);
     if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return die();
   }
+  if (moverHits(s.x, s.y, SIZE, SIZE, levelTime)) return die();
   // the drain
   if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
   if (s.y > rows * T + 100) die();
@@ -438,6 +444,32 @@ function spikeBox(ch, c, r) {
   return null;
 }
 
+// where a moving spiky ball is at level time t (glides back and forth, slowing at the ends)
+function moverPos(m, t) {
+  const u = (1 - Math.cos(2 * Math.PI * (t / m.period + m.phase))) / 2;
+  return { x: m.x0 + (m.x1 - m.x0) * u, y: m.y0 + (m.y1 - m.y0) * u };
+}
+const MOVER_R = 13;     // how big the ball looks (without spikes)
+const MOVER_HIT = 12;   // how close is too close (a bit forgiving)
+function moverHits(px, py, w, h, t) {
+  for (const m of movers) {
+    const p = moverPos(m, t);
+    const nx = Math.max(px, Math.min(p.x, px + w)), ny = Math.max(py, Math.min(p.y, py + h));
+    if ((p.x - nx) ** 2 + (p.y - ny) ** 2 < MOVER_HIT * MOVER_HIT) return true;
+  }
+  return false;
+}
+// is this spot anywhere near a spiky ball's path? (you shouldn't come back to life there)
+function nearMoverPath(x, y) {
+  const cx = x + SIZE / 2, cy = y + SIZE / 2;
+  for (const m of movers) {
+    const dx = m.x1 - m.x0, dy = m.y1 - m.y0, len2 = dx * dx + dy * dy || 1;
+    const k = Math.max(0, Math.min(1, ((cx - m.x0) * dx + (cy - m.y0) * dy) / len2));
+    if (Math.hypot(cx - (m.x0 + dx * k), cy - (m.y0 + dy * k)) < 60) return true;
+  }
+  return false;
+}
+
 // standing here is safe if there are no spikes right next to you
 function safeSpot(x, y) {
   const c0 = Math.floor(x / T) - 1, c1 = Math.floor((x + SIZE) / T) + 1, r = Math.floor((y + SIZE / 2) / T);
@@ -445,7 +477,7 @@ function safeSpot(x, y) {
     const ch = tileAt(c, rr);
     if ("^v<>".includes(ch)) return false;
   }
-  return true;
+  return !nearMoverPath(x, y);
 }
 
 function overlap(x, y, w, h, b) { return x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y; }
@@ -640,6 +672,44 @@ function drawTiles(camX, camY) {
   }
 }
 
+// moving spiky balls, with a faint dotted line showing where they go
+function drawMovers(lt) {
+  for (const m of movers) {
+    ctx.strokeStyle = "rgba(60, 30, 20, 0.35)"; ctx.lineWidth = 3; ctx.setLineDash([3, 7]); ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(m.x0, m.y0); ctx.lineTo(m.x1, m.y1); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineCap = "butt";
+    const p = moverPos(m, lt), spin = lt * 4;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(spin);
+    // spikes
+    ctx.fillStyle = "#d8d8c8"; ctx.strokeStyle = "#5a1010"; ctx.lineWidth = 2;
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * Math.PI * 2, b = 0.32;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a - b) * MOVER_R, Math.sin(a - b) * MOVER_R);
+      ctx.lineTo(Math.cos(a) * (MOVER_R + 9), Math.sin(a) * (MOVER_R + 9));
+      ctx.lineTo(Math.cos(a + b) * MOVER_R, Math.sin(a + b) * MOVER_R);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    // a lumpy, mouldy body
+    ctx.fillStyle = "#6e5a3a"; ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let k = 0; k <= 14; k++) {
+      const a = (k / 14) * Math.PI * 2, rr = MOVER_R * (0.92 + 0.1 * rnd(k, 3));
+      k ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(120, 160, 40, 0.6)"; // mould spots
+    ctx.beginPath(); ctx.arc(-4, 3, 3.5, 0, 7); ctx.arc(5, -4, 2.5, 0, 7); ctx.fill();
+    ctx.restore();
+    // an angry eye that doesn't spin
+    ctx.fillStyle = "#f4f0d0"; ctx.beginPath(); ctx.arc(p.x, p.y - 1, 5, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "#9a1d1d"; ctx.beginPath(); ctx.arc(p.x + Math.sign(slime.x + SIZE / 2 - p.x) * 1.5, p.y - 1, 2.2, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(p.x - 6, p.y - 8); ctx.lineTo(p.x + 5, p.y - 5); ctx.stroke(); // angry brow
+  }
+}
+
 function drawExit(t) {
   const b = exitBox, cx = b.x + T / 2, cy = b.y + T / 2 + 4;
   ctx.fillStyle = "#4a3a20"; ctx.strokeStyle = "#1e160a"; ctx.lineWidth = 3;
@@ -793,11 +863,12 @@ function recordFrame(dt, force) {
   while (recClock >= 1 / REC_HZ) {
     recClock -= 1 / REC_HZ;
     const s = slime;
+    if (!curAttempt.length) curAttempt.t0 = levelTime - recClock; // when this try started (for the spiky balls in the replay)
     curAttempt.push([s.x, s.y, s.sx, s.sy, STUCK_CODES.indexOf(s.stuck), s.face, s.vx, s.vy]);
   }
 }
 function endAttempt(died) {
-  if (curAttempt.length) attempts.push({ frames: curAttempt, died });
+  if (curAttempt.length) attempts.push({ frames: curAttempt, died, t0: curAttempt.t0 || 0 });
   curAttempt = []; recClock = 0;
 }
 function startReplay() {
@@ -879,6 +950,7 @@ function update(dt) {
   else if (game.state === "replay") { updateReplay(dt); updateGoo(dt); }
   else {
     if (pressed.KeyR) die();
+    levelTime += dt;
     updateSlime(dt);
     updateGoo(dt);
   }
@@ -904,6 +976,8 @@ function draw() {
   drawExit(t);
   drawTiles(camX, camY);
   drawGoo();
+  // in the replay the spiky balls move along with the try that made it
+  drawMovers(replay ? attempts[attempts.length - 1].t0 + replay.t : levelTime);
   if (replay) drawReplay(t); else drawSlime(t);
   ctx.restore();
 
