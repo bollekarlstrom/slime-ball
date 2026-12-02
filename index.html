@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SLIME BALL</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #2b2416; }
+    body { display: flex; align-items: center; justify-content: center; }
+    canvas {
+      width: min(100vw, 177.78vh); height: auto; aspect-ratio: 16 / 9;
+      image-rendering: pixelated; border: 6px dashed #8b7a2b; box-sizing: border-box;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="960" height="540"></canvas>
+  <script src="levels.js"></script>
+  <script src="music.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

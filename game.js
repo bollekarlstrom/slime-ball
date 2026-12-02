@@ -1,0 +1,838 @@
+// SLIME BALL: you are a slime ball. You bounce, you stick to walls and ceilings,
+// but only until your grip runs out. Find the drain.
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+const T = 32; // tile size
+const FONT = '"Comic Sans MS", "Comic Neue", "Chalkboard SE", cursive';
+
+// ---- feel ---------------------------------------------------------------
+const GRAVITY = 1800;
+const RUN = 230;            // ground speed
+const AIR_ACCEL = 1600;
+const GROUND_ACCEL = 2400;
+const JUMP = 680;
+const CRAWL = 200;          // speed while stuck to a wall or ceiling
+const GRIP_TIME = 4.5;      // seconds you can hang on before you slide off
+const GRIP_REFILL = 3;      // grip regained per second on the ground (1 = full)
+const BOUNCE = 0.38;        // how much a hard landing bounces you back up
+const SIZE = 24;            // the slime's hitbox
+
+// ---- input --------------------------------------------------------------
+const keys = {};
+const pressed = {};
+addEventListener("keydown", (e) => {
+  if (!keys[e.code]) pressed[e.code] = true;
+  keys[e.code] = true;
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+  Sound.unlock();
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+const held = {
+  left: () => keys.ArrowLeft || keys.KeyA,
+  right: () => keys.ArrowRight || keys.KeyD,
+  up: () => keys.ArrowUp || keys.KeyW,
+  down: () => keys.ArrowDown || keys.KeyS,
+};
+const jumpPressed = () => pressed.Space || pressed.ArrowUp || pressed.KeyW || pressed.KeyZ;
+
+// ---- squelchy sounds ----------------------------------------------------
+const Sound = {
+  ac: null,
+  muted: false,
+  unlock() {
+    if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (this.ac.state === "suspended") this.ac.resume();
+    Music.start(this.ac);
+  },
+  tone(f0, f1, dur, type = "sine", vol = 0.15) {
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.ac.destination);
+    o.start(t); o.stop(t + dur);
+  },
+  squelch(vol = 0.25, dur = 0.15, freq = 700) {
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, n = Math.floor(this.ac.sampleRate * dur);
+    const buf = this.ac.createBuffer(1, n, this.ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = this.ac.createBufferSource(), f = this.ac.createBiquadFilter(), g = this.ac.createGain();
+    src.buffer = buf;
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(freq, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + dur);
+    g.gain.value = vol;
+    src.connect(f).connect(g).connect(this.ac.destination);
+    src.start(t);
+  },
+  jump() { this.tone(180, 520, 0.16, "sine", 0.18); },
+  land(v) { this.squelch(Math.min(0.35, v / 2500), 0.12, 500); },
+  stick() { this.squelch(0.3, 0.1, 1400); this.tone(300, 120, 0.08, "triangle", 0.08); },
+  slip() { this.tone(400, 90, 0.35, "sawtooth", 0.05); },
+  // --- wet building blocks, scheduled `at` seconds from now ---
+  // a bubble popping: a quick sine that slides UP (that's what makes it sound wet)
+  bloop(at, f, vol = 0.12, dur = 0.06) {
+    const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 2.6, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  },
+  // gurgly noise: a narrow filter sweeps through noise and wobbles fast, like goo sloshing
+  slosh(at, dur, f0, f1, vol, wobble = 22) {
+    const ac = this.ac, t = ac.currentTime + at, n = Math.floor(ac.sampleRate * dur);
+    const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    const lfo = ac.createOscillator(), lg = ac.createGain();
+    src.buffer = buf;
+    f.type = "bandpass"; f.Q.value = 7;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    lfo.frequency.value = wobble; lg.gain.value = Math.min(f0, f1) * 0.5;
+    lfo.connect(lg).connect(f.frequency);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(ac.destination);
+    src.start(t); lfo.start(t); lfo.stop(t + dur);
+  },
+  // a low wobbly "glorp" that sinks down
+  glorp(at, f0, f1, dur, vol) {
+    const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
+    const lfo = ac.createOscillator(), lg = ac.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    lfo.frequency.value = 17; lg.gain.value = f1 * 0.6;
+    lfo.connect(lg).connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
+  },
+  // SPLORCH: a wet smack, a sinking glorp, a sloshy gurgle, lots of popping bubbles, then drips
+  die() {
+    if (!this.ac || this.muted) return;
+    this.squelch(0.5, 0.18, 2200);             // the smack
+    this.slosh(0, 0.55, 1600, 180, 0.6, 24);   // splorch
+    this.slosh(0.12, 0.6, 500, 140, 0.5, 13);  // slower gurgle
+    this.glorp(0, 260, 50, 0.6, 0.35);         // the sinking blob
+    for (let i = 0; i < 14; i++) this.bloop(0.05 + Math.random() * 0.9, 180 + Math.random() * 520, 0.06 + Math.random() * 0.1, 0.04 + Math.random() * 0.05);
+    for (let i = 0; i < 4; i++) this.bloop(0.8 + i * 0.18 + Math.random() * 0.1, 700 + Math.random() * 500, 0.05, 0.03); // drip... drip...
+  },
+  // the puddle slurps itself back together
+  reform() {
+    if (!this.ac || this.muted) return;
+    this.slosh(0, 0.35, 160, 1400, 0.35, 18);
+    for (let i = 0; i < 6; i++) this.bloop(i * 0.05, 200 + i * 90, 0.08, 0.05);
+  },
+  win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.18, "square", 0.06), d)); },
+};
+
+// ---- the level ----------------------------------------------------------
+let level, cols, rows, exitBox, startX, startY, stains, bgCanvas;
+let checkpoint = null; // the last safe spot you stood on; you come back there after a splat
+
+function loadLevel(i) {
+  const L = LEVELS[i];
+  rows = L.map.length;
+  cols = Math.max(...L.map.map((r) => r.length));
+  level = L.map.map((r) => r.padEnd(cols, ".").split(""));
+  stains = [];
+  if (typeof hangers !== "undefined") hangers.length = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = level[r][c];
+      if (ch === "S") { startX = c * T + (T - SIZE) / 2; startY = r * T + (T - SIZE); level[r][c] = "."; }
+      if (ch === "E") { exitBox = { x: c * T, y: r * T, w: T, h: T }; level[r][c] = "."; }
+    }
+  }
+  bgCanvas = makeBackground(cols * T, rows * T, i);
+  checkpoint = null;
+  spawn();
+}
+
+function tileAt(c, r) {
+  if (c < 0 || r < 0 || c >= cols || r >= rows) return "#";
+  return level[r][c];
+}
+const solidAt = (px, py) => tileAt(Math.floor(px / T), Math.floor(py / T)) === "#";
+
+// does a box overlap any wall?
+function boxHitsWall(x, y, w, h) {
+  const c0 = Math.floor(x / T), c1 = Math.floor((x + w - 0.01) / T);
+  const r0 = Math.floor(y / T), r1 = Math.floor((y + h - 0.01) / T);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (tileAt(c, r) === "#") return true;
+  return false;
+}
+
+// ---- the slime ----------------------------------------------------------
+const slime = {};
+function spawn() {
+  Object.assign(slime, {
+    x: checkpoint ? checkpoint.x : startX, y: checkpoint ? checkpoint.y : startY, vx: 0, vy: 0,
+    onGround: false, stuck: null, // null | "left" | "right" | "ceil"
+    grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
+    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0,
+  });
+}
+
+function touching() {
+  const s = slime;
+  return {
+    left: boxHitsWall(s.x - 1, s.y + 2, 1, SIZE - 4),
+    right: boxHitsWall(s.x + SIZE, s.y + 2, 1, SIZE - 4),
+    ceil: boxHitsWall(s.x + 2, s.y - 1, SIZE - 4, 1),
+    floor: boxHitsWall(s.x + 2, s.y + SIZE, SIZE - 4, 1) || onPlatform(s),
+  };
+}
+
+// move and stop at walls; returns which sides we bumped into
+function moveSlime(dt) {
+  const s = slime, hit = { x: 0, y: 0 };
+  s.x += s.vx * dt;
+  if (boxHitsWall(s.x, s.y, SIZE, SIZE)) {
+    if (s.vx > 0) s.x = Math.floor((s.x + SIZE) / T) * T - SIZE; else s.x = Math.floor(s.x / T + 1) * T;
+    hit.x = Math.sign(s.vx); s.hitVx = s.vx; s.vx = 0;
+  }
+  const oldBottom = s.y + SIZE;
+  s.y += s.vy * dt;
+  if (boxHitsWall(s.x, s.y, SIZE, SIZE)) {
+    if (s.vy > 0) s.y = Math.floor((s.y + SIZE) / T) * T - SIZE; else s.y = Math.floor(s.y / T + 1) * T;
+    hit.y = Math.sign(s.vy); s.hitVy = s.vy; s.vy = 0;
+  }
+  // jump-through platforms: you only land on them from above
+  if (s.vy > 0 && s.dropTimer <= 0) {
+    const newBottom = s.y + SIZE;
+    for (let r = Math.ceil(oldBottom / T - 0.01); r * T <= newBottom; r++) {
+      if (oldBottom <= r * T + 0.5 && platformRow(s.x, r)) {
+        s.y = r * T - SIZE;
+        hit.y = 1; s.hitVy = s.vy; s.vy = 0;
+        break;
+      }
+    }
+  }
+  return hit;
+}
+
+// is there a jump-through platform ("=") in row r under a slime at x?
+function platformRow(x, r) {
+  for (let c = Math.floor((x + 2) / T); c <= Math.floor((x + SIZE - 2) / T); c++) if (tileAt(c, r) === "=") return true;
+  return false;
+}
+function onPlatform(s) {
+  const bottom = s.y + SIZE, r = Math.round(bottom / T);
+  return s.dropTimer <= 0 && Math.abs(bottom - r * T) < 0.5 && platformRow(s.x, r);
+}
+
+function stick(side) {
+  const s = slime;
+  s.stuck = side; s.vx = 0; s.vy = 0;
+  Sound.stick();
+  splat(side === "left" ? s.x : side === "right" ? s.x + SIZE : s.x + SIZE / 2, side === "ceil" ? s.y : s.y + SIZE / 2, 6);
+  addStain(side);
+  if (side === "ceil") { s.sx = 1.35; s.sy = 0.65; } else { s.sx = 0.6; s.sy = 1.35; }
+}
+
+function unstick(slipped) {
+  slime.stuck = null;
+  slime.detachTimer = 0.18;
+  if (slipped) { slime.noRegrip = true; Sound.slip(); }
+}
+
+function updateSlime(dt) {
+  const s = slime;
+  if (s.dead) {
+    s.deadTimer -= dt;
+    if (s.deadTimer <= 0) { spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
+    return;
+  }
+  s.detachTimer -= dt;
+  s.dropTimer -= dt;
+  // ↓ on a jump-through platform drops you down through it
+  if (!s.stuck && s.onGround && held.down() && onPlatform(s)) { s.dropTimer = 0.25; s.onGround = false; s.y += 1; }
+  // while stuck, ↑ crawls, so only Space or Z jumps off
+  const jumpNow = s.stuck ? (pressed.Space || pressed.KeyZ) : jumpPressed();
+  s.jumpBuffer = jumpNow ? 0.12 : s.jumpBuffer - dt;
+  const dir = (held.right() ? 1 : 0) - (held.left() ? 1 : 0);
+  if (dir) s.face = dir;
+
+  if (s.stuck) {
+    s.grip -= dt / GRIP_TIME;
+    const wall = s.stuck !== "ceil";
+    const side = s.stuck === "left" ? -1 : 1;
+    if (wall) {
+      s.vy = ((held.down() ? 1 : 0) - (held.up() ? 1 : 0)) * CRAWL;
+      s.vx = side * 5; // keep pressing into the wall
+    } else {
+      s.vx = dir * CRAWL;
+      s.vy = -5; // keep pressing into the ceiling
+    }
+    // dripping
+    if (Math.random() < dt * 6) drips.push({ x: s.x + Math.random() * SIZE, y: wall ? s.y + SIZE : s.y + SIZE - 4, vy: 0, life: 2 });
+
+    const goingUp = s.vy < 0;
+    moveSlime(dt);
+    const t = touching();
+
+    if (s.jumpBuffer > 0) { // leap off
+      s.jumpBuffer = 0;
+      unstick(false);
+      if (wall) { s.vx = -side * 330; s.vy = -JUMP * 0.88; } else { s.vy = 60; }
+      s.sx = 0.7; s.sy = 1.3;
+      Sound.jump();
+    } else if (wall && t.ceil && held.up()) { // round the corner: wall -> ceiling
+      s.stuck = "ceil"; s.sx = 1.3; s.sy = 0.7; addStain("ceil");
+    } else if (!wall && dir && (dir < 0 ? t.left : t.right)) { // round the corner: ceiling -> wall
+      s.stuck = dir < 0 ? "left" : "right"; s.sx = 0.7; s.sy = 1.3; addStain(s.stuck);
+    } else if (wall && dir === -side) { // let go by pushing away
+      unstick(false); s.vx = dir * 120;
+    } else if (!wall && held.down()) {
+      unstick(false); s.vy = 40;
+    } else if (wall && !(side < 0 ? t.left : t.right)) {
+      unstick(false);
+      if (goingUp) { s.vy = -330; s.vx = side * 140; } // crawled over the top edge: pop up onto it
+    } else if (!wall && !t.ceil) {
+      unstick(false);
+    } else if (wall && t.floor) {
+      unstick(false);
+    } else if (s.grip <= 0) {
+      s.grip = 0;
+      unstick(true);
+    } else if (Math.random() < dt * 3) {
+      addStain(s.stuck);
+    }
+  } else {
+    // running and jumping
+    const accel = s.onGround ? GROUND_ACCEL : AIR_ACCEL;
+    const target = dir * RUN;
+    if (s.vx < target) s.vx = Math.min(target, s.vx + accel * dt);
+    else if (s.vx > target) s.vx = Math.max(target, s.vx - accel * dt);
+    s.vy = Math.min(900, s.vy + GRAVITY * dt);
+    if (!held.up() && !keys.Space && s.vy < -200 && !s.bouncing) s.vy += GRAVITY * dt * 1.2; // short hop
+
+    s.coyote = s.onGround ? 0.1 : s.coyote - dt;
+    if (s.jumpBuffer > 0 && s.coyote > 0) {
+      s.vy = -JUMP; s.jumpBuffer = 0; s.coyote = 0; s.bouncing = false;
+      s.sx = 0.7; s.sy = 1.35;
+      Sound.jump();
+    }
+
+    const fallSpeed = s.vy;
+    const hit = moveSlime(dt);
+    const t = touching();
+    const wasGround = s.onGround;
+    s.onGround = t.floor;
+
+    if (hit.y > 0 && !wasGround) { // landing
+      s.sx = 1 + Math.min(0.6, fallSpeed / 1400); s.sy = 1 - Math.min(0.45, fallSpeed / 1800);
+      if (fallSpeed > 650) { s.vy = -fallSpeed * BOUNCE; s.onGround = false; s.bouncing = true; }
+      else s.bouncing = false;
+      Sound.land(fallSpeed);
+      splat(s.x + SIZE / 2, s.y + SIZE, Math.min(10, fallSpeed / 90));
+      addStain("floor");
+    }
+    if (s.onGround) {
+      s.grip = Math.min(1, s.grip + GRIP_REFILL * dt); s.noRegrip = false;
+      if (safeSpot(s.x, s.y)) checkpoint = { x: s.x, y: s.y };
+    }
+
+    // grab walls and ceilings
+    const canGrip = !s.onGround && !s.noRegrip && s.detachTimer <= 0 && s.grip > 0.05;
+    if (canGrip) {
+      if (t.ceil && (hit.y < 0 || held.up())) stick("ceil");
+      else if (t.left && (hit.x < 0 || held.left())) stick("left");
+      else if (t.right && (hit.x > 0 || held.right())) stick("right");
+    }
+  }
+
+  // wobble back to round
+  s.sx += (1 - s.sx) * Math.min(1, dt * 10);
+  s.sy += (1 - s.sy) * Math.min(1, dt * 10);
+  if (s.stuck === "ceil") { s.sx = Math.max(s.sx, 1.2); s.sy = Math.min(s.sy, 0.8); }
+  else if (s.stuck) { s.sx = Math.min(s.sx, 0.8); s.sy = Math.max(s.sy, 1.15); }
+
+  // spikes
+  const c0 = Math.floor(s.x / T), c1 = Math.floor((s.x + SIZE) / T);
+  const r0 = Math.floor(s.y / T), r1 = Math.floor((s.y + SIZE) / T);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const ch = tileAt(c, r);
+    if (ch !== "^" && ch !== "v") continue;
+    // forgiving hitboxes: only the pointy tips hurt
+    const box = ch === "^" ? { x: c * T + 7, y: r * T + 18, w: T - 14, h: T - 18 } : { x: c * T + 7, y: r * T, w: T - 14, h: T - 18 };
+    if (overlap(s.x, s.y, SIZE, SIZE, box)) return die();
+  }
+  // the drain
+  if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
+  if (s.y > rows * T + 100) die();
+}
+
+// standing here is safe if there are no spikes right next to you
+function safeSpot(x, y) {
+  const c0 = Math.floor(x / T) - 1, c1 = Math.floor((x + SIZE) / T) + 1, r = Math.floor((y + SIZE / 2) / T);
+  for (let c = c0; c <= c1; c++) for (let rr = r - 1; rr <= r + 1; rr++) {
+    const ch = tileAt(c, rr);
+    if (ch === "^" || ch === "v") return false;
+  }
+  return true;
+}
+
+function overlap(x, y, w, h, b) { return x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y; }
+function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+
+function die() {
+  const s = slime;
+  if (s.dead) return;
+  s.dead = true; s.deadTimer = 1.5; s.stuck = null;
+  game.deaths++;
+  Sound.die();
+  const cx = s.x + SIZE / 2, cy = s.y + SIZE / 2;
+  // a big burst of sticky goo, plus some big wobbly chunks
+  splat(cx, cy, 90, 480, 3, 8);
+  splat(cx, cy, 8, 300, 8, 13);
+  // a fat puddle of slime right where it happened (covers the spikes)
+  for (let i = 0; i < 18; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.random() * 30;
+    stains.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d * 0.6, r: 6 + Math.random() * 12, a: 0.75 });
+  }
+  // the googly eyes pop out and bounce away
+  for (const [dir, rad] of [[-1, 5.5], [1, 4]]) {
+    eyes.push({ x: cx + dir * 5, y: cy - 4, vx: dir * (90 + Math.random() * 140), vy: -380 - Math.random() * 200, r: rad, spin: 0, life: 2.6 });
+  }
+  // goo splattered on the screen itself
+  for (let i = 0; i < 6 + Math.floor(Math.random() * 4); i++) {
+    screenGoo.push({ x: 60 + Math.random() * (W - 120), y: 40 + Math.random() * (H - 140), r: 18 + Math.random() * 40,
+      slide: 8 + Math.random() * 25, drip: 0, life: 2.6 + Math.random(), seed: Math.random() * 100 });
+  }
+  popups.push({ x: cx, y: s.y - 10, text: pick(["SPLORCH!", "BLEEEH", "GROSS!", "SQUELCH!", "SPLAT!"]), life: 1.4 });
+  game.shake = 0.45;
+}
+
+// ---- goo: particles, drips and stains ----------------------------------
+const goo = [], drips = [], popups = [], eyes = [], hangers = [], screenGoo = [];
+function splat(x, y, n, speed = 260, rMin = 2, rMax = 6) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * speed;
+    goo.push({ x, y, px: x, py: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, r: rMin + Math.random() * (rMax - rMin), life: 1.2 + Math.random() * 0.8 });
+  }
+}
+function addStain(where) {
+  const s = slime;
+  let x = s.x + SIZE / 2, y = s.y + SIZE / 2;
+  if (where === "left") x = s.x; else if (where === "right") x = s.x + SIZE;
+  else if (where === "ceil") y = s.y; else y = s.y + SIZE;
+  stains.push({ x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 10, r: 4 + Math.random() * 7 });
+  if (stains.length > 500) stains.shift();
+}
+function updateGoo(dt) {
+  // goo flies, and sticks wherever it lands
+  for (const p of goo) {
+    p.px = p.x; p.py = p.y;
+    p.vy += GRAVITY * 0.6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    if (solidAt(p.x, p.y)) {
+      const hitCeiling = p.vy < 0 && !solidAt(p.x, p.py);
+      stains.push({ x: p.x, y: p.y, r: p.r * 1.6, a: 0.7 });
+      if (stains.length > 900) stains.shift();
+      // big blobs that hit a ceiling hang there, stretch, and drip
+      if (hitCeiling) {
+        hangers.push({ x: p.x, y: Math.floor(p.y / T + 1) * T, len: 0, max: 8 + Math.random() * 16, speed: 6 + Math.random() * 10, r: Math.min(5, p.r) });
+      }
+      p.life = 0;
+    }
+  }
+  for (const h of hangers) {
+    h.len += h.speed * dt;
+    if (h.len >= h.max) { drips.push({ x: h.x, y: h.y + h.len, vy: 0, life: 2 }); h.len = 0; h.max = 8 + Math.random() * 16; h.left = (h.left || 3) - 1; }
+  }
+  for (let i = hangers.length - 1; i >= 0; i--) if (hangers[i].left === 0 || hangers.length > 60) hangers.splice(i, 1);
+  // the eyeballs bounce and roll
+  for (const e of eyes) {
+    e.vy += GRAVITY * dt; e.x += e.vx * dt; e.life -= dt;
+    if (solidAt(e.x + Math.sign(e.vx) * e.r, e.y)) e.vx *= -0.6;
+    e.y += e.vy * dt;
+    if (solidAt(e.x, e.y + e.r)) { e.y = Math.floor((e.y + e.r) / T) * T - e.r; e.vy = Math.abs(e.vy) > 120 ? -e.vy * 0.5 : 0; e.vx *= 0.92; }
+    if (solidAt(e.x, e.y - e.r) && e.vy < 0) e.vy = -e.vy * 0.3;
+    e.spin += e.vx * dt * 0.15;
+  }
+  // goo on the screen slides down and fades
+  for (const g of screenGoo) { g.y += g.slide * dt; g.drip += (g.slide * 1.5 + 10) * dt; g.life -= dt; }
+  for (const d of drips) {
+    d.vy += GRAVITY * 0.5 * dt; d.y += d.vy * dt; d.life -= dt;
+    if (solidAt(d.x, d.y)) { stains.push({ x: d.x, y: d.y, r: 2 + Math.random() * 3 }); d.life = 0; }
+  }
+  for (const p of popups) { p.y -= 30 * dt; p.life -= dt; }
+  for (const arr of [goo, drips, popups, eyes, screenGoo]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].life <= 0) arr.splice(i, 1);
+}
+
+// ---- deliberately ugly drawing ------------------------------------------
+// a tiny seeded random, so the wobbly lines "boil" in a few fixed frames
+function rnd(a, b) { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); }
+let boil = 0; // changes a few times a second
+
+function wobblyRect(x, y, w, h, seed, amt = 2.5) {
+  const j = (k) => (rnd(seed + k, boil) - 0.5) * amt * 2;
+  ctx.beginPath();
+  ctx.moveTo(x + j(1), y + j(2));
+  ctx.lineTo(x + w + j(3), y + j(4));
+  ctx.lineTo(x + w + j(5), y + h + j(6));
+  ctx.lineTo(x + j(7), y + h + j(8));
+  ctx.closePath();
+}
+
+function makeBackground(w, h, n) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  const palettes = [["#c9c255", "#8f9a3a"], ["#c98f9f", "#7d5a6e"], ["#8fb7a4", "#5e6f4b"], ["#a8b4c9", "#4f5a6e"], ["#b5d06a", "#5d7a2a"], ["#c9a06a", "#6e4f33"]];
+  const [a, b] = palettes[n % palettes.length];
+  const grad = g.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, a); grad.addColorStop(1, b);
+  g.fillStyle = grad; g.fillRect(0, 0, w, h);
+  // stains, cracks and badly drawn eyeballs on the back wall
+  for (let i = 0; i < (w * h) / 9000; i++) {
+    const x = rnd(i, n + 1) * w, y = rnd(i, n + 2) * h, r = 10 + rnd(i, n + 3) * 50;
+    g.fillStyle = `rgba(${60 + rnd(i, 9) * 60}, ${50 + rnd(i, 8) * 40}, 20, ${0.08 + rnd(i, 7) * 0.12})`;
+    g.beginPath();
+    for (let k = 0; k <= 10; k++) {
+      const ang = (k / 10) * Math.PI * 2, rr = r * (0.6 + rnd(i, k + 20) * 0.6);
+      k ? g.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr) : g.moveTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr);
+    }
+    g.fill();
+  }
+  g.strokeStyle = "rgba(40, 30, 10, 0.35)"; g.lineWidth = 2;
+  for (let i = 0; i < (w * h) / 40000; i++) {
+    let x = rnd(i, 50 + n) * w, y = rnd(i, 60 + n) * h;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) { x += (rnd(i, k + 70) - 0.5) * 50; y += rnd(i, k + 80) * 30; g.lineTo(x, y); }
+    g.stroke();
+  }
+  for (let i = 0; i < (w * h) / 60000; i++) {
+    const x = rnd(i, 90 + n) * w, y = rnd(i, 95 + n) * h, r = 6 + rnd(i, 99) * 10;
+    g.fillStyle = "rgba(255,255,240,0.25)"; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.fillStyle = "rgba(30,20,10,0.35)"; g.beginPath(); g.arc(x + r * 0.3, y + r * 0.2, r * 0.4, 0, 7); g.fill();
+  }
+  return c;
+}
+
+function drawTiles(camX, camY) {
+  const c0 = Math.max(0, Math.floor(camX / T)), c1 = Math.min(cols - 1, Math.floor((camX + W) / T));
+  const r0 = Math.max(0, Math.floor(camY / T)), r1 = Math.min(rows - 1, Math.floor((camY + H) / T));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const ch = level[r][c], x = c * T, y = r * T, seed = c * 31 + r * 17;
+    if (ch === "#") {
+      const shade = 100 + rnd(c, r) * 30;
+      ctx.fillStyle = `rgb(${shade + 15}, ${shade}, ${shade - 35})`;
+      wobblyRect(x, y, T, T, seed, 1.5); ctx.fill();
+      ctx.fillStyle = "rgba(60, 40, 20, 0.35)";
+      for (let k = 0; k < 3; k++) ctx.fillRect(x + rnd(seed, k) * 26, y + rnd(seed, k + 5) * 26, 4, 3);
+      // grass-ish fuzz on top edges, lumpy shading on the bottom
+      if (tileAt(c, r - 1) !== "#") { ctx.fillStyle = "#6b8f22"; wobblyRect(x, y - 3, T, 7, seed + 3, 2); ctx.fill(); }
+      if (tileAt(c, r + 1) !== "#") { ctx.fillStyle = "rgba(40,25,10,0.4)"; ctx.fillRect(x, y + T - 5, T, 5); }
+      ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5;
+      wobblyRect(x, y, T, T, seed, 1.5); ctx.stroke();
+    } else if (ch === "=") { // a rickety jump-through plank
+      ctx.fillStyle = "#a0773c"; wobblyRect(x, y, T, 11, seed, 1.5); ctx.fill();
+      ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5; wobblyRect(x, y, T, 11, seed, 1.5); ctx.stroke();
+      ctx.fillStyle = "#3b2f1e"; ctx.beginPath(); ctx.arc(x + 6, y + 5.5, 1.6, 0, 7); ctx.arc(x + T - 6, y + 5.5, 1.6, 0, 7); ctx.fill();
+      if (tileAt(c - 1, r) !== "=") { ctx.strokeStyle = "rgba(60,40,20,0.6)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 4, y + 11); ctx.lineTo(x + 1, y + 20); ctx.stroke(); }
+      if (tileAt(c + 1, r) !== "=") { ctx.strokeStyle = "rgba(60,40,20,0.6)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + T - 4, y + 11); ctx.lineTo(x + T - 1, y + 22); ctx.stroke(); }
+    } else if (ch === "^" || ch === "v") {
+      ctx.fillStyle = "#d8d8c8"; ctx.strokeStyle = "#5a1010"; ctx.lineWidth = 2;
+      for (let k = 0; k < 3; k++) {
+        const bx = x + k * 10.6, j = (rnd(seed + k, boil) - 0.5) * 3;
+        ctx.beginPath();
+        if (ch === "^") { ctx.moveTo(bx, y + T); ctx.lineTo(bx + 5.3 + j, y + 10 + j); ctx.lineTo(bx + 10.6, y + T); }
+        else { ctx.moveTo(bx, y); ctx.lineTo(bx + 5.3 + j, y + T - 10 + j); ctx.lineTo(bx + 10.6, y); }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#9a1d1d"; // a bit of red on the tips. gross.
+        ctx.beginPath(); ctx.arc(bx + 5.3 + j, ch === "^" ? y + 13 + j : y + T - 13 + j, 2, 0, 7); ctx.fill();
+        ctx.fillStyle = "#d8d8c8";
+      }
+    }
+  }
+}
+
+function drawExit(t) {
+  const b = exitBox, cx = b.x + T / 2, cy = b.y + T / 2 + 4;
+  ctx.fillStyle = "#4a3a20"; ctx.strokeStyle = "#1e160a"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(cx, cy, 18, 14, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#120c04"; ctx.beginPath(); ctx.ellipse(cx, cy + 1, 12, 9, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#8a8a7a"; ctx.lineWidth = 2;
+  for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(cx + k * 5, cy - 8); ctx.lineTo(cx + k * 5, cy + 9); ctx.stroke(); }
+  // stink lines
+  ctx.strokeStyle = "rgba(120,140,40,0.7)"; ctx.lineWidth = 2;
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const yy = cy - 14 - i * 5 - ((t * 20) % 10), xx = cx - 10 + k * 10 + Math.sin(i + t * 4 + k) * 3;
+      i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy);
+    }
+    ctx.stroke();
+  }
+  ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = "#2a1a08"; ctx.textAlign = "center";
+  ctx.save(); ctx.translate(cx, b.y - 22); ctx.rotate(-0.12); ctx.fillText("EXIT?", 0, 0); ctx.restore();
+}
+
+function drawSlime(t) {
+  const s = slime;
+  if (s.dead) return;
+  const cx = s.x + SIZE / 2;
+  // stick to the surface you're on: squash toward it
+  let ax = cx, ay = s.y + SIZE; // anchor point that stays put when squashing
+  if (s.stuck === "left") { ax = s.x; ay = s.y + SIZE / 2; }
+  else if (s.stuck === "right") { ax = s.x + SIZE; ay = s.y + SIZE / 2; }
+  else if (s.stuck === "ceil") { ax = cx; ay = s.y; }
+  const r = SIZE / 2 + 3;
+  const grip = s.grip;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.scale(s.sx, s.sy);
+  const ox = cx - ax, oy = s.y + SIZE / 2 - ay;
+  // body: a lumpy, boiling blob
+  ctx.beginPath();
+  for (let k = 0; k <= 24; k++) {
+    const a = (k / 24) * Math.PI * 2;
+    const rr = r * (1 + 0.07 * Math.sin(a * 3 + t * 7) + 0.05 * Math.sin(a * 5 - t * 5) + (rnd(k, boil) - 0.5) * 0.06);
+    const px = ox + Math.cos(a) * rr, py = oy + Math.sin(a) * rr;
+    k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  // the slime goes pale and sickly as its grip runs out
+  const g1 = Math.round(170 + 50 * grip), r1 = Math.round(150 - 60 * grip), b1 = Math.round(60 - 20 * grip);
+  ctx.fillStyle = `rgb(${r1}, ${g1}, ${b1})`;
+  ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
+  // blotches and a shine
+  ctx.fillStyle = "rgba(60, 110, 10, 0.45)";
+  ctx.beginPath(); ctx.arc(ox - 6, oy + 6, 4, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(ox + 7, oy + 8, 2.5, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,230,0.6)";
+  ctx.beginPath(); ctx.ellipse(ox - 5, oy - 8, 4, 2.5, -0.5, 0, 7); ctx.fill();
+  ctx.restore();
+
+  // mismatched googly eyes that look where you're going
+  const lookX = Math.max(-2.5, Math.min(2.5, s.vx / 80 + (s.stuck ? 0 : s.face))), lookY = Math.max(-2.5, Math.min(2.5, s.vy / 200));
+  const ey = s.y + SIZE / 2 - 4 * s.sy;
+  s.blink = (t % 3.7 < 0.12);
+  for (const [dx, rad] of [[-5, 5.5], [5, 4]]) {
+    const ex = cx + dx * s.sx;
+    ctx.fillStyle = "#fffef0"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ex, ey, rad, 0, 7); ctx.fill(); ctx.stroke();
+    if (s.blink) { ctx.fillStyle = "#2f4a0c"; ctx.fillRect(ex - rad, ey - 1, rad * 2, 2); continue; }
+    ctx.fillStyle = "#111";
+    ctx.beginPath(); ctx.arc(ex + lookX * (rad / 5.5), ey + lookY * (rad / 5.5), rad * 0.45, 0, 7); ctx.fill();
+  }
+  // mouth: worried when the grip is low
+  ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  const my = s.y + SIZE / 2 + 6 * s.sy;
+  if (s.stuck && grip < 0.35) { ctx.moveTo(cx - 5, my + 2); ctx.quadraticCurveTo(cx, my - 3, cx + 5, my + 2); }
+  else { ctx.moveTo(cx - 5, my); ctx.quadraticCurveTo(cx + 1, my + 5, cx + 6, my - 1); }
+  ctx.stroke();
+
+  // grip meter, only while hanging on (or recovering)
+  if (s.stuck || grip < 1) {
+    const bw = 34, bx = cx - bw / 2, by = s.y - 16;
+    ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(bx - 2, by - 2, bw + 4, 8);
+    ctx.fillStyle = grip > 0.5 ? "#7ee03a" : grip > 0.25 ? "#e8c832" : (Math.floor(t * 10) % 2 ? "#e03a3a" : "#ff9a9a");
+    ctx.fillRect(bx, by, bw * grip, 4);
+  }
+}
+
+function drawGoo() {
+  for (const st of stains) {
+    ctx.fillStyle = `rgba(110, 170, 40, ${st.a || 0.5})`;
+    ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, 7); ctx.fill();
+  }
+  // shiny highlights on the fresh, thick goo
+  ctx.fillStyle = "rgba(230, 255, 180, 0.35)";
+  for (const st of stains) if (st.a && st.r > 8) { ctx.beginPath(); ctx.arc(st.x - st.r * 0.3, st.y - st.r * 0.3, st.r * 0.25, 0, 7); ctx.fill(); }
+  // stretchy hanging goo
+  ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#8fd13a";
+  for (const h of hangers) {
+    ctx.lineWidth = h.r * 0.8;
+    ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.x, h.y + h.len); ctx.stroke();
+    ctx.beginPath(); ctx.arc(h.x, h.y + h.len, h.r * 0.7 + h.len * 0.06, 0, 7); ctx.fill();
+  }
+  // flying goo, stretched along its path
+  for (const p of goo) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.lineWidth = p.r * 1.6; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(p.px, p.py); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.lineCap = "butt";
+  for (const d of drips) { ctx.beginPath(); ctx.ellipse(d.x, d.y, 2.5, 4 + Math.min(6, d.vy / 60), 0, 0, 7); ctx.fill(); }
+  // loose eyeballs
+  for (const e of eyes) {
+    ctx.globalAlpha = Math.min(1, e.life * 2);
+    ctx.fillStyle = "#fffef0"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(200, 40, 40, 0.7)"; ctx.lineWidth = 0.8; // bloodshot!
+    for (let k = 0; k < 3; k++) { const a = e.spin + k * 2.1; ctx.beginPath(); ctx.moveTo(e.x + Math.cos(a) * e.r, e.y + Math.sin(a) * e.r); ctx.lineTo(e.x + Math.cos(a + 0.4) * e.r * 0.5, e.y + Math.sin(a + 0.4) * e.r * 0.5); ctx.stroke(); }
+    ctx.fillStyle = "#111";
+    ctx.beginPath(); ctx.arc(e.x + Math.cos(e.spin) * e.r * 0.45, e.y + Math.sin(e.spin) * e.r * 0.45, e.r * 0.45, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "center";
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.font = `bold 18px ${FONT}`;
+    ctx.lineWidth = 4; ctx.strokeStyle = "#2a1a08"; ctx.strokeText(p.text, p.x, p.y);
+    ctx.fillStyle = "#f4e04a"; ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function uglyText(str, x, y, size, color = "#f4e04a", align = "center", tilt = 0) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(tilt);
+  ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.lineWidth = Math.max(3, size / 6); ctx.strokeStyle = "#2a1a08"; ctx.lineJoin = "round";
+  ctx.strokeText(str, 0, 0);
+  ctx.fillStyle = color; ctx.fillText(str, 0, 0);
+  ctx.restore();
+}
+
+// ---- the game -----------------------------------------------------------
+const game = {
+  state: "title", // title | playing | done | end
+  index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
+  start(i) {
+    this.index = i;
+    loadLevel(i);
+    this.state = "playing"; this.stateTime = 0;
+  },
+  finishLevel() {
+    if (this.state !== "playing") return;
+    Sound.win();
+    this.state = this.index + 1 < LEVELS.length ? "done" : "end";
+    this.stateTime = 0;
+  },
+};
+
+let camX = 0, camY = 0;
+function update(dt) {
+  game.time += dt; game.stateTime += dt;
+  boil = Math.floor(game.time * 7) % 3;
+  game.shake = Math.max(0, game.shake - dt);
+  const go = pressed.Space || pressed.Enter;
+  if (pressed.KeyM) { Sound.muted = !Sound.muted; Music.setMuted(Sound.muted); }
+
+  if (game.state === "title") { if (go) { game.deaths = 0; game.start(0); } }
+  else if (game.state === "done") { if (go && game.stateTime > 0.5) game.start(game.index + 1); }
+  else if (game.state === "end") { if (go && game.stateTime > 0.8) game.state = "title"; }
+  else {
+    if (pressed.KeyR) die();
+    updateSlime(dt);
+    updateGoo(dt);
+  }
+  for (const k in pressed) delete pressed[k];
+}
+
+function draw() {
+  const t = game.time;
+  ctx.fillStyle = "#2b2416"; ctx.fillRect(0, 0, W, H);
+  if (game.state === "title") return drawTitle(t);
+
+  // camera follows the slime; small levels sit in the middle
+  const lw = cols * T, lh = rows * T;
+  const tx = lw <= W ? (lw - W) / 2 : Math.max(0, Math.min(lw - W, slime.x + SIZE / 2 - W / 2));
+  const ty = lh <= H ? (lh - H) / 2 : Math.max(0, Math.min(lh - H, slime.y + SIZE / 2 - H / 2));
+  camX += (tx - camX) * 0.12; camY += (ty - camY) * 0.12;
+  const shx = game.shake > 0 ? (Math.random() - 0.5) * 10 : 0, shy = game.shake > 0 ? (Math.random() - 0.5) * 10 : 0;
+
+  ctx.save();
+  ctx.translate(Math.round(-camX + shx), Math.round(-camY + shy));
+  ctx.drawImage(bgCanvas, 0, 0);
+  drawExit(t);
+  drawTiles(camX, camY);
+  drawGoo();
+  drawSlime(t);
+  ctx.restore();
+
+  // goo splattered on the screen
+  for (const g of screenGoo) {
+    ctx.globalAlpha = Math.min(0.85, g.life * 0.6);
+    ctx.fillStyle = "#7cc22e";
+    ctx.beginPath();
+    for (let k = 0; k <= 16; k++) {
+      const a = (k / 16) * Math.PI * 2, rr = g.r * (0.7 + rnd(g.seed, k) * 0.5);
+      k ? ctx.lineTo(g.x + Math.cos(a) * rr, g.y + Math.sin(a) * rr) : ctx.moveTo(g.x + Math.cos(a) * rr, g.y + Math.sin(a) * rr);
+    }
+    ctx.fill();
+    for (let k = 0; k < 3; k++) { // drips running down
+      const dx = g.x + (rnd(g.seed, k + 30) - 0.5) * g.r, len = g.drip * (0.5 + rnd(g.seed, k + 40));
+      ctx.fillRect(dx - 3, g.y, 6, g.r * 0.5 + len);
+      ctx.beginPath(); ctx.arc(dx, g.y + g.r * 0.5 + len, 4.5, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = "rgba(240, 255, 200, 0.5)";
+    ctx.beginPath(); ctx.ellipse(g.x - g.r * 0.3, g.y - g.r * 0.35, g.r * 0.25, g.r * 0.12, -0.5, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // HUD
+  const L = LEVELS[game.index];
+  uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
+  uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
+  if (game.stateTime < 6 && game.state === "playing") {
+    ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
+    uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
+    ctx.globalAlpha = 1;
+  }
+  if (game.state === "done") {
+    ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
+    uglyText(pick2(["SPLENDIDLY GROSS!", "DISGUSTING! WELL DONE!"], game.index), W / 2, 220, 52, "#9be03a", "center", -0.05);
+    uglyText(`splats so far: ${game.deaths}`, W / 2, 285, 26, "#f4e04a");
+    if (Math.floor(t * 2) % 2) uglyText("press SPACE to slither on", W / 2, 360, 24, "#fffbe0", "center", 0.03);
+  }
+  if (game.state === "end") {
+    ctx.fillStyle = "rgba(30, 40, 10, 0.7)"; ctx.fillRect(0, 0, W, H);
+    uglyText("YOU MADE IT DOWN THE DRAIN", W / 2, 200, 44, "#9be03a", "center", -0.04);
+    uglyText("a true champion of filth", W / 2, 255, 26, "#f4e04a", "center", 0.03);
+    uglyText(`total splats: ${game.deaths}`, W / 2, 310, 22, "#ff9a7a");
+    if (game.stateTime > 0.8 && Math.floor(t * 2) % 2) uglyText("press SPACE", W / 2, 390, 24, "#fffbe0");
+  }
+}
+function pick2(a, i) { return a[i % a.length]; }
+
+function drawTitle(t) {
+  ctx.fillStyle = "#b5ad44"; ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = `rgba(80, 60, 20, ${0.1 + rnd(i, 1) * 0.15})`;
+    ctx.beginPath(); ctx.arc(rnd(i, 2) * W, rnd(i, 3) * H, 10 + rnd(i, 4) * 60, 0, 7); ctx.fill();
+  }
+  uglyText("SLIME BALL", W / 2 + Math.sin(t * 3) * 4, 150, 96, "#8fd13a", "center", -0.06 + Math.sin(t * 2) * 0.02);
+  uglyText("you are a slime. that's it. that's the game.", W / 2, 205, 22, "#fffbe0", "center", 0.02);
+  // a big demo slime bouncing on the title
+  const by = 360 - SIZE - Math.abs(Math.sin(t * 3)) * 30;
+  Object.assign(slime, { x: W / 2 - SIZE / 2, y: by, vx: 0, vy: 0, sx: 1 + (by > 330 ? 0.3 : 0), sy: 1 - (by > 330 ? 0.25 : 0), stuck: null, grip: 1, dead: false, face: Math.sin(t) > 0 ? 1 : -1 });
+  ctx.save(); ctx.translate(W / 2, 360); ctx.scale(2.2, 2.2); ctx.translate(-W / 2, -360);
+  drawSlime(t);
+  ctx.restore();
+  uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
+  uglyText("↑ ↓ / ← → crawl while stuck     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
+  if (Math.floor(t * 2) % 2) uglyText("press SPACE to start oozing", W / 2, 510, 26, "#fffbe0", "center", 0.02);
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(1 / 30, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
