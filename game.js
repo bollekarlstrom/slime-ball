@@ -178,7 +178,7 @@ let movers = [], levelTime = 0; // moving spiky balls, and the clock that moves 
 let checkpoint = null; // the last safe spot you stood on; you come back there after a splat
 
 function loadLevel(i) {
-  const L = LEVELS[i];
+  const L = typeof i === "object" ? i : LEVELS[i]; // a story level number, or a random run floor
   rows = L.map.length;
   cols = Math.max(...L.map.map((r) => r.length));
   level = L.map.map((r) => r.padEnd(cols, ".").split(""));
@@ -193,7 +193,7 @@ function loadLevel(i) {
       if (ch === "*") knobs.push({ x: c * T + T / 2, y: r * T + T / 2 }); // a snot knob you can lick
     }
   }
-  bgCanvas = makeBackground(cols * T, rows * T, i);
+  bgCanvas = makeBackground(cols * T, rows * T, typeof i === "object" ? L.bg : i);
   // moving spiky balls: [col, row, col2, row2, seconds for a full trip there and back, phase 0..1]
   movers = (L.movers || []).map(([c0, r0, c1, r1, period, phase = 0]) => ({
     x0: c0 * T + T / 2, y0: r0 * T + T / 2, x1: c1 * T + T / 2, y1: r1 * T + T / 2, period, phase }));
@@ -300,6 +300,7 @@ function knobInReach(s) {
   const m = mouthOf(s);
   let best = null, bestScore = Infinity;
   for (const k of knobs) {
+    if (k === s.lastKnob && s.lastKnobTime > 0) continue; // just let go of this one: reach for the next
     const d = Math.hypot(k.x - m.x, k.y - m.y);
     if (d > TONGUE_RANGE || !canSee(m.x, m.y, k.x, k.y)) continue;
     const score = d + ((k.x - m.x) * s.face < -10 ? 120 : 0); // rather the one you're facing
@@ -342,6 +343,7 @@ function tonguePull(dt) {
   if (Math.abs(dx) > 1) s.face = Math.sign(dx);
   const hit = moveSlime(dt);
   if (d < 18 || hit.x || hit.y) {
+    s.lastKnob = k; s.lastKnobTime = 0.6;
     s.tongue = null;
     s.vy -= 160; // a little fling upward as you let go
     s.wallJumping = true; // full flight, no short hop
@@ -375,6 +377,7 @@ function updateSlime(dt) {
   if (!s.dead) recordFrame(dt);
   if (s.dead) {
     s.deadTimer -= dt;
+    if (s.deadTimer <= 0 && game.mode === "run" && game.lives <= 0) return game.runOver();
     if (s.deadTimer <= 0) { spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
     return;
   }
@@ -388,6 +391,7 @@ function updateSlime(dt) {
   const dir = (held.right() ? 1 : 0) - (held.left() ? 1 : 0);
   if (dir) s.face = dir;
 
+  s.lastKnobTime = (s.lastKnobTime || 0) - dt;
   if (tonguePressed()) lick();
   if (s.tongue) updateTongue(dt);
   if (s.tongue && s.tongue.phase === "pull") tonguePull(dt);
@@ -569,6 +573,7 @@ function die() {
   recordFrame(0, true); endAttempt(true);
   s.dead = true; s.deadTimer = 1.5; s.stuck = null; s.tongue = null;
   game.deaths++;
+  if (game.mode === "run") game.lives--;
   Sound.die();
   const cx = s.x + SIZE / 2, cy = s.y + SIZE / 2;
   // a big burst of sticky goo, plus some big wobbly chunks
@@ -1018,7 +1023,7 @@ function updateReplay(dt) {
 }
 function endReplay() {
   replay = null;
-  game.state = game.index + 1 < LEVELS.length ? "done" : "end";
+  game.state = game.mode === "run" || game.index + 1 < LEVELS.length ? "done" : "end";
   game.stateTime = 0;
 }
 function drawReplay(t) {
@@ -1039,13 +1044,32 @@ function drawReplay(t) {
 }
 
 // ---- the game -----------------------------------------------------------
+const BEST_KEY = "slimeball-best-depth";
 const game = {
-  state: "title", // title | playing | replay | done | end
+  state: "title", // title | playing | replay | done | end | gameover
+  mode: "story",  // story (the 7 levels) | run (random floors, 3 lives)
+  menu: 0,        // which mode is picked on the title screen
   index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
+  depth: 1, lives: 3, best: Number(localStorage.getItem(BEST_KEY)) || 0, newBest: false,
   start(i) {
+    this.mode = "story";
     this.index = i;
     loadLevel(i);
     this.state = "playing"; this.stateTime = 0;
+  },
+  startRun() {
+    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false;
+    this.startFloor();
+  },
+  startFloor() {
+    this.floor = buildFloor(this.depth);
+    loadLevel(this.floor);
+    this.state = "playing"; this.stateTime = 0;
+  },
+  runOver() {
+    // the deepest floor you got to counts (even if you didn't finish it)
+    if (this.depth > this.best) { this.best = this.depth; this.newBest = true; localStorage.setItem(BEST_KEY, String(this.best)); }
+    this.state = "gameover"; this.stateTime = 0;
   },
   finishLevel() {
     if (this.state !== "playing") return;
@@ -1065,8 +1089,17 @@ function update(dt) {
   const go = pressed.Space || pressed.Enter;
   if (pressed.KeyM) { Sound.muted = !Sound.muted; }
 
-  if (game.state === "title") { if (go) { game.deaths = 0; game.start(0); } }
-  else if (game.state === "done") { if (go && game.stateTime > 0.5) game.start(game.index + 1); }
+  if (game.state === "title") {
+    if (pressed.ArrowUp || pressed.KeyW || pressed.ArrowDown || pressed.KeyS || pressed.ArrowLeft || pressed.KeyA || pressed.ArrowRight || pressed.KeyD) {
+      game.menu = 1 - game.menu;
+      if (Sound.on() && !Sound.muted) Sound.bloop(0, 400 + game.menu * 200, 0.08, 0.05);
+    }
+    if (go) { game.deaths = 0; if (game.menu === 0) game.start(0); else game.startRun(); }
+  }
+  else if (game.state === "done") {
+    if (go && game.stateTime > 0.5) { if (game.mode === "run") { game.depth++; game.startFloor(); } else game.start(game.index + 1); }
+  }
+  else if (game.state === "gameover") { if (go && game.stateTime > 1) game.state = "title"; }
   else if (game.state === "end") { if (go && game.stateTime > 0.8) game.state = "title"; }
   else if (game.state === "replay") { updateReplay(dt); updateGoo(dt); }
   else {
@@ -1123,12 +1156,26 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // HUD
-  const L = LEVELS[game.index];
-  uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
-  uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
+  const L = game.mode === "run" ? game.floor : LEVELS[game.index];
+  if (game.mode === "run") {
+    uglyText(`DEPTH ${game.depth}`, 16, 34, 24, "#f4e04a", "left", -0.02);
+    // lives: little slimes, grey when lost
+    for (let i = 0; i < 3; i++) {
+      const lx = W - 30 - i * 30, ly = 28, alive = i < game.lives;
+      ctx.fillStyle = alive ? "#8fd13a" : "rgba(80, 80, 70, 0.6)"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(lx, ly, 11, 9, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fffef0";
+      ctx.beginPath(); ctx.arc(lx - 4, ly - 2, 3, 0, 7); ctx.arc(lx + 4, ly - 2, 2.3, 0, 7); ctx.fill();
+      if (alive) { ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(lx - 3.5, ly - 2, 1.3, 0, 7); ctx.arc(lx + 4.5, ly - 2, 1, 0, 7); ctx.fill(); }
+    }
+    uglyText(`best: ${game.best}`, W - 112, 34, 16, "#fffbe0", "right", 0.02);
+  } else {
+    uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
+    uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
+  }
   if (Sound.muted) uglyText("MUTED (press M)", W - 16, 56, 16, "#fffbe0", "right", -0.02);
   else if (!Sound.on()) uglyText("no sound? click the game", W - 16, 56, 16, "#fffbe0", "right", -0.02);
-  if (game.stateTime < 6 && game.state === "playing") {
+  if (game.stateTime < 6 && game.state === "playing" && L.hint) {
     ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
     uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
     ctx.globalAlpha = 1;
@@ -1140,11 +1187,23 @@ function draw() {
     uglyText(fails ? `${fails} splat${fails > 1 ? "s" : ""} before you made it` : "no splats! perfectly disgusting", W / 2, H - 46, 20, "#ff9a7a", "center", 0.02);
     uglyText("SPACE to skip", W / 2, H - 18, 16, "#fffbe0");
   }
-  if (game.state === "done") {
+  if (game.state === "done" && game.mode === "run") {
+    ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
+    uglyText(`DEPTH ${game.depth} CLEARED!`, W / 2, 220, 52, "#9be03a", "center", -0.05);
+    uglyText(`lives left: ${game.lives}`, W / 2, 285, 26, "#f4e04a");
+    if (Math.floor(t * 2) % 2) uglyText("press SPACE to go deeper", W / 2, 360, 24, "#fffbe0", "center", 0.03);
+  } else if (game.state === "done") {
     ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
     uglyText(pick2(["SPLENDIDLY GROSS!", "DISGUSTING! WELL DONE!"], game.index), W / 2, 220, 52, "#9be03a", "center", -0.05);
     uglyText(`splats so far: ${game.deaths}`, W / 2, 285, 26, "#f4e04a");
     if (Math.floor(t * 2) % 2) uglyText("press SPACE to slither on", W / 2, 360, 24, "#fffbe0", "center", 0.03);
+  }
+  if (game.state === "gameover") {
+    ctx.fillStyle = "rgba(40, 10, 10, 0.7)"; ctx.fillRect(0, 0, W, H);
+    uglyText("OUT OF SLIME", W / 2, 190, 64, "#ff7a5a", "center", -0.05);
+    uglyText(`you reached depth ${game.depth}`, W / 2, 260, 30, "#f4e04a", "center", 0.02);
+    uglyText(game.newBest ? "NEW BEST! gross." : `best: depth ${game.best}`, W / 2, 310, 24, game.newBest ? "#9be03a" : "#fffbe0", "center", -0.02);
+    if (game.stateTime > 1 && Math.floor(t * 2) % 2) uglyText("press SPACE", W / 2, 390, 24, "#fffbe0");
   }
   if (game.state === "end") {
     ctx.fillStyle = "rgba(30, 40, 10, 0.7)"; ctx.fillRect(0, 0, W, H);
@@ -1172,7 +1231,14 @@ function drawTitle(t) {
   ctx.restore();
   uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
   uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
-  if (Math.floor(t * 2) % 2) uglyText("press SPACE to start oozing", W / 2, 510, 26, "#fffbe0", "center", 0.02);
+  // pick a mode with ↑ ↓, start with SPACE
+  const opts = ["STORY MODE", "RUN MODE"];
+  opts.forEach((o, i) => {
+    const on = game.menu === i, ox = i === 0 ? W / 2 - 150 : W / 2 + 150;
+    uglyText((on ? "▶ " : "") + o, ox, 505, on ? 30 : 22, on ? "#9be03a" : "rgba(255,251,224,0.6)", "center", on ? -0.03 : 0);
+  });
+  uglyText(game.menu === 0 ? "the 7 levels" : `random floors, 3 lives${game.best ? "  -  best: depth " + game.best : ""}`, W / 2, 532, 15, "#fffbe0", "center", 0);
+  if (Math.floor(t * 2) % 2) uglyText("← → to pick, SPACE to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
   uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
 
