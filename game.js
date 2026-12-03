@@ -476,9 +476,11 @@ function updateSlime(dt) {
     }
   } else {
     // running and jumping
-    const accel = s.onGround ? (twist("slippery") ? 700 : GROUND_ACCEL) : AIR_ACCEL; // SLIPPERY: hard to start and stop
+    const ice = s.onGround && twist("slippery");
     // flung by the tongue: if you don't steer, you keep going at running speed instead of stopping
-    const target = s.flinging && !dir ? Math.sign(s.vx) * RUN : dir * RUN;
+    const target = s.flinging && !dir ? Math.sign(s.vx) * RUN : dir * RUN * (ice ? 1.25 : 1);
+    // SLIPPERY: like ice. Letting go, you slide on for several tiles; turning around is slow too
+    const accel = ice ? (!dir ? 200 : dir * s.vx < 0 ? 550 : 900) : s.onGround ? GROUND_ACCEL : AIR_ACCEL;
     if (s.vx < target) s.vx = Math.min(target, s.vx + accel * dt);
     else if (s.vx > target) s.vx = Math.max(target, s.vx - accel * dt);
     const grav = GRAVITY * (twist("floaty") ? 0.5 : 1); // LOW GRAVITY
