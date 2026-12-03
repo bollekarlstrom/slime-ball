@@ -21,14 +21,14 @@ const SIZE = 24;            // the slime's hitbox
 
 // ---- input --------------------------------------------------------------
 // ---- gross upgrades (run mode) -------------------------------------------
-// after every floor you pick 1 of 3; you keep it until the run ends. Most can stack.
+// after every floor you pick 1 of 3. It only lasts for the next floor (an extra life stays).
 const UPGRADES = {
-  sticky:  { name: "EXTRA STICKY",  text: "grip lasts 40% longer",          max: 3 },
-  tongue:  { name: "LONG TONGUE",   text: "your tongue reaches further",     max: 2 },
-  crawler: { name: "FAST CRAWLER",  text: "crawl 25% faster on walls",       max: 2 },
-  bouncy:  { name: "BOUNCY",        text: "jump a little higher",            max: 2 },
-  life:    { name: "EXTRA LIFE",    text: "get one more life (max 5)",       max: 99 },
-  rubbery: { name: "RUBBERY",       text: "bounce off one spike hit per floor", max: 2 },
+  sticky:  { name: "EXTRA STICKY",  text: "grip lasts 40% longer" },
+  tongue:  { name: "LONG TONGUE",   text: "your tongue reaches further" },
+  crawler: { name: "FAST CRAWLER",  text: "crawl 25% faster on walls" },
+  bouncy:  { name: "BOUNCY",        text: "jump a little higher" },
+  life:    { name: "EXTRA LIFE",    text: "one more life (max 5)" },
+  rubbery: { name: "RUBBERY",       text: "bounce off one spike hit" },
 };
 const perk = (id) => (game.mode === "run" ? game.perks[id] || 0 : 0);
 const gripTime = () => GRIP_TIME * (1 + 0.4 * perk("sticky"));
@@ -893,6 +893,20 @@ function drawSlime(t, s = slime) {
     ctx.beginPath(); ctx.ellipse(tip.x - 2, tip.y - 2.5, 2.2, 1.3, -0.5, 0, 7); ctx.fill();
   }
   const cx = s.x + SIZE / 2;
+  // which upgrade look to wear: cards pass one in; in a run your slime wears this floor's upgrade
+  const look = s.look !== undefined ? s.look : (s === slime && game.mode === "run" && game.state !== "title" ? game.activePerk : null);
+  if (look === "crawler") { // FAST CRAWLER: six little scuttling legs
+    ctx.lineCap = "round";
+    const step = Math.sin(t * (Math.abs(s.vx) + Math.abs(s.vy) > 20 ? 30 : 4));
+    for (const [col, w] of [["#2f4a0c", 4.5], ["#8fd13a", 2.2]]) { // dark outline, then green
+      ctx.strokeStyle = col; ctx.lineWidth = w;
+      for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
+        const lx = cx + side * (3 + k * 5), ly = s.y + SIZE - 6, kick = (k % 2 ? step : -step) * 2;
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(lx + side * 9, ly + 4 + kick, lx + side * 13, ly + 12 + kick); ctx.stroke();
+      }
+    }
+    ctx.lineCap = "butt";
+  }
   // stick to the surface you're on: squash toward it
   let ax = cx, ay = s.y + SIZE; // anchor point that stays put when squashing
   if (s.stuck === "left") { ax = s.x; ay = s.y + SIZE / 2; }
@@ -915,15 +929,34 @@ function drawSlime(t, s = slime) {
   ctx.closePath();
   // the slime goes pale and sickly as its grip runs out
   const g1 = Math.round(170 + 50 * grip), r1 = Math.round(150 - 60 * grip), b1 = Math.round(60 - 20 * grip);
-  ctx.fillStyle = `rgb(${r1}, ${g1}, ${b1})`;
-  ctx.fill();
-  ctx.lineWidth = 3; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
-  // blotches and a shine
-  ctx.fillStyle = "rgba(60, 110, 10, 0.45)";
-  ctx.beginPath(); ctx.arc(ox - 6, oy + 6, 4, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(ox + 7, oy + 8, 2.5, 0, 7); ctx.fill();
-  ctx.fillStyle = "rgba(255,255,230,0.6)";
-  ctx.beginPath(); ctx.ellipse(ox - 5, oy - 8, 4, 2.5, -0.5, 0, 7); ctx.fill();
+  if (look === "rubbery") { // RUBBERY: shiny pink rubber, like a squeaky toy
+    ctx.fillStyle = "#f2709e"; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = "#7a1d3a"; ctx.stroke();
+    ctx.strokeStyle = "rgba(122, 29, 58, 0.5)"; ctx.lineWidth = 2; // a rubber seam around the middle
+    ctx.beginPath(); ctx.ellipse(ox, oy + 2, r * 0.95, r * 0.35, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.beginPath(); ctx.ellipse(ox - 6, oy - 8, 6, 3.5, -0.5, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox + 7, oy - 9, 1.8, 0, 7); ctx.fill();
+  } else {
+    // EXTRA STICKY: a darker, gloopier green
+    ctx.fillStyle = look === "sticky" ? `rgb(${r1 - 50}, ${g1 - 45}, ${b1})` : `rgb(${r1}, ${g1}, ${b1})`;
+    ctx.fill();
+    ctx.lineWidth = look === "sticky" ? 4 : 3; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
+    // blotches and a shine
+    ctx.fillStyle = "rgba(60, 110, 10, 0.45)";
+    ctx.beginPath(); ctx.arc(ox - 6, oy + 6, 4, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox + 7, oy + 8, 2.5, 0, 7); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,230,0.6)";
+    ctx.beginPath(); ctx.ellipse(ox - 5, oy - 8, 4, 2.5, -0.5, 0, 7); ctx.fill();
+  }
+  if (look === "sticky") { // ...with thick goo strands dripping off the bottom
+    ctx.fillStyle = `rgb(${r1 - 50}, ${g1 - 45}, ${b1})`; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2;
+    for (const [dx, sp] of [[-7, 3.1], [1, 2.3], [8, 3.7]]) {
+      const len = 5 + (Math.sin(t * sp + dx) + 1) * 4;
+      ctx.beginPath(); ctx.moveTo(ox + dx - 3, oy + r - 4); ctx.lineTo(ox + dx - 1.5, oy + r + len);
+      ctx.arc(ox + dx, oy + r + len, 2.6, Math.PI, 0, true); ctx.lineTo(ox + dx + 3, oy + r - 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  }
   ctx.restore();
 
   // mismatched googly eyes that look where you're going
@@ -945,6 +978,36 @@ function drawSlime(t, s = slime) {
   if (s.stuck && grip < 0.35) { ctx.moveTo(cx - 5, my + 2); ctx.quadraticCurveTo(cx, my - 3, cx + 5, my + 2); }
   else { ctx.moveTo(cx - 5, my); ctx.quadraticCurveTo(cx + 1, my + 5, cx + 6, my - 1); }
   ctx.stroke();
+  if (look === "tongue" && !tip) { // LONG TONGUE: it just hangs out of his mouth, all the time
+    const wag = Math.sin(t * 6) * 3, tx = cx + 2 + s.face * 4, ty = my + 13;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx + 1, my + 1); ctx.quadraticCurveTo(cx + s.face * 6 + wag, my + 7, tx + wag, ty); ctx.stroke();
+    ctx.strokeStyle = "#8fd13a"; ctx.lineWidth = 4.5;
+    ctx.beginPath(); ctx.moveTo(cx + 1, my + 1); ctx.quadraticCurveTo(cx + s.face * 6 + wag, my + 7, tx + wag, ty); ctx.stroke();
+    ctx.lineCap = "butt";
+    ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(tx + wag, ty + 1, 3, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  if (look === "bouncy") { // BOUNCY: a boingy spring on his head with a ball on top
+    const top = s.y + SIZE / 2 - (SIZE / 2 + 3) * s.sy, h = 12 + Math.sin(t * 9) * 3, bx = cx + Math.sin(t * 4.5) * 2;
+    for (const [col, w] of [["#2a2a2a", 3.5], ["#e0e0d0", 1.8]]) { // a shiny metal spring
+      ctx.strokeStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(cx, top + 2);
+      for (let k = 1; k <= 6; k++) ctx.lineTo(cx + (k % 2 ? 4 : -4) + (bx - cx) * k / 6, top + 2 - h * k / 6);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#f4e04a"; ctx.strokeStyle = "#5a4a10"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(bx, top - h - 2, 4.5, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  if (look === "life") { // EXTRA LIFE: a floating heart
+    const hx = cx, hy = s.y - 10 + Math.sin(t * 3) * 2, k = 1.1;
+    ctx.fillStyle = "#e8405a"; ctx.strokeStyle = "#5a1020"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(hx, hy + 6 * k);
+    ctx.bezierCurveTo(hx - 9 * k, hy, hx - 6 * k, hy - 7 * k, hx, hy - 3 * k);
+    ctx.bezierCurveTo(hx + 6 * k, hy - 7 * k, hx + 9 * k, hy, hx, hy + 6 * k);
+    ctx.fill(); ctx.stroke();
+  }
 
   // grip meter, only while hanging on (or recovering)
   if (!s.ghost && (s.stuck || grip < 1)) {
@@ -1093,25 +1156,28 @@ const game = {
     this.state = "playing"; this.stateTime = 0;
   },
   startRun() {
-    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false; this.perks = {};
+    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false; this.perks = {}; this.nextPerk = null;
     this.startFloor();
   },
   startFloor() {
-    this.shield = this.perks.rubbery || 0; // RUBBERY bounces refill every floor
+    // the upgrade you just picked is for this floor only
+    this.activePerk = this.nextPerk; this.nextPerk = null;
+    this.perks = this.activePerk ? { [this.activePerk]: 1 } : {};
+    this.shield = this.perks.rubbery || 0;
     this.floor = buildFloor(this.depth);
     loadLevel(this.floor);
     this.state = "playing"; this.stateTime = 0;
   },
   // 3 random upgrades you can still take
   offerUpgrades() {
-    const can = Object.keys(UPGRADES).filter((id) => (this.perks[id] || 0) < UPGRADES[id].max && !(id === "life" && this.lives >= 5));
+    const can = Object.keys(UPGRADES).filter((id) => !(id === "life" && this.lives >= 5));
     for (let i = can.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [can[i], can[j]] = [can[j], can[i]]; }
     this.choices = can.slice(0, 3); this.choice = 1 % this.choices.length;
     this.state = "pick"; this.stateTime = 0;
   },
   takeUpgrade(id) {
     if (id === "life") this.lives = Math.min(5, this.lives + 1);
-    else this.perks[id] = (this.perks[id] || 0) + 1;
+    else this.nextPerk = id;
     Sound.squelch(0.3, 0.15, 1200); Sound.tone(300, 900, 0.2, "triangle", 0.12);
     this.depth++; this.startFloor();
   },
@@ -1226,8 +1292,7 @@ function draw() {
     }
     uglyText(`best: ${game.best}`, W - 52 - slots * 30, 34, 16, "#fffbe0", "right", 0.02);
     // your upgrades, small, under the depth
-    const owned = Object.entries(game.perks).filter(([, n]) => n > 0).map(([id, n]) => UPGRADES[id].name.toLowerCase() + (n > 1 ? " x" + n : ""));
-    if (owned.length) uglyText(owned.join("  ·  "), 16, 58, 14, "#c8f08a", "left", 0);
+    if (game.activePerk) uglyText(`this floor: ${UPGRADES[game.activePerk].name.toLowerCase()}`, 16, 58, 14, "#c8f08a", "left", 0);
     if (game.shield > 0) uglyText(`rubbery bounces left: ${game.shield}`, 16, 78, 14, "#ffb0d0", "left", 0);
   } else {
     uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
@@ -1253,19 +1318,21 @@ function draw() {
     uglyText("pick a gross upgrade", W / 2, 155, 26, "#f4e04a", "center", 0.02);
     const n = game.choices.length, cw = 250, gap = 30, x0 = W / 2 - (n * cw + (n - 1) * gap) / 2;
     game.choices.forEach((id, i) => {
-      const u = UPGRADES[id], on = i === game.choice, x = x0 + i * (cw + gap), y = on ? 195 : 205;
-      const have = id === "life" ? 0 : game.perks[id] || 0;
+      const u = UPGRADES[id], on = i === game.choice, x = x0 + i * (cw + gap), y = on ? 178 : 188;
       ctx.fillStyle = on ? "#5d7a2a" : "#3d4a1e"; ctx.strokeStyle = on ? "#c8f08a" : "#2a1a08"; ctx.lineWidth = on ? 5 : 3;
-      wobblyRect(x, y, cw, 190, i * 7 + 3, 4); ctx.fill(); ctx.stroke();
-      // a little slimy blob on every card
-      ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(x + cw / 2, y + 48, 22 + Math.sin(t * 5 + i) * 2, 18 - Math.sin(t * 5 + i) * 2, 0, 0, 7); ctx.fill(); ctx.stroke();
-      uglyText(u.name, x + cw / 2, y + 108, 24, on ? "#f4e04a" : "#d8d0a0", "center", 0);
-      uglyText(u.text, x + cw / 2, y + 140, 15, "#fffbe0", "center", 0);
-      if (have) uglyText(`you have x${have}`, x + cw / 2, y + 170, 14, "#c8f08a", "center", 0);
+      wobblyRect(x, y, cw, 240, i * 7 + 3, 4); ctx.fill(); ctx.stroke();
+      // the slime wearing this upgrade's look, bobbing on the card
+      const sq = Math.sin(t * 5 + i * 2);
+      const card = { x: 0, y: 0, vx: 0, vy: 0, sx: 1 + sq * 0.06, sy: 1 - sq * 0.06, stuck: null, grip: 1, dead: false, face: 1, ghost: true, look: id };
+      ctx.save(); ctx.translate(x + cw / 2, y + 82); ctx.scale(2.6, 2.6); ctx.translate(-SIZE / 2, -SIZE / 2);
+      drawSlime(t, card);
+      ctx.restore();
+      uglyText(u.name, x + cw / 2, y + 162, 24, on ? "#f4e04a" : "#d8d0a0", "center", 0);
+      uglyText(u.text, x + cw / 2, y + 192, 15, "#fffbe0", "center", 0);
+      uglyText(id === "life" ? "keeps for the whole run" : "for the next floor", x + cw / 2, y + 220, 14, id === "life" ? "#ffb0c0" : "#c8f08a", "center", 0);
     });
-    if (Math.floor(t * 2) % 2) uglyText("← → to choose, SPACE to take it", W / 2, 440, 22, "#fffbe0", "center", 0.02);
-    uglyText(`lives: ${game.lives}`, W / 2, 480, 20, "#f4e04a", "center", 0);
+    if (Math.floor(t * 2) % 2) uglyText("← → to choose, SPACE to take it", W / 2, 470, 22, "#fffbe0", "center", 0.02);
+    uglyText(`lives: ${game.lives}`, W / 2, 505, 20, "#f4e04a", "center", 0);
   } else if (game.state === "done" && game.mode === "run") {
     ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
     uglyText(`DEPTH ${game.depth} CLEARED!`, W / 2, 220, 52, "#9be03a", "center", -0.05);
