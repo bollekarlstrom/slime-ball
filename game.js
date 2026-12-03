@@ -730,7 +730,7 @@ function drawTiles(camX, camY) {
       const kx = x + T / 2, ky = y + T / 2, wob = Math.sin(game.time * 3 + c) * 1.5;
       const reach = !slime.dead && game.state === "playing" && knobInReach(slime) && Math.hypot(kx - mouthOf(slime).x, ky - mouthOf(slime).y) <= TONGUE_RANGE;
       if (reach) { // glows when your tongue can reach it
-        ctx.strokeStyle = `rgba(255, 140, 170, ${0.5 + 0.3 * Math.sin(game.time * 8)})`; ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(190, 255, 120, ${0.5 + 0.3 * Math.sin(game.time * 8)})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(kx, ky, 15, 0, 7); ctx.stroke();
       }
       ctx.fillStyle = "#b5c83a"; ctx.strokeStyle = "#3d4a10"; ctx.lineWidth = 2.5;
@@ -827,18 +827,24 @@ function drawExit(t) {
 
 function drawSlime(t, s = slime) {
   if (s.dead) return;
-  // the tongue: long, pink and wet
+  // the tongue: long, green and slimy
   const tip = tongueTip(s);
   if (tip) {
     const m = mouthOf(s), mx = (m.x + tip.x) / 2, my2 = (m.y + tip.y) / 2 + 6 + Math.sin(t * 30) * 2;
+    const curve = () => { ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke(); };
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#7a1d33"; ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke();
-    ctx.strokeStyle = "#e8607e"; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke();
+    ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 9; curve();          // dark outline
+    ctx.strokeStyle = "#8fd13a"; ctx.lineWidth = 6; curve();          // slimy green
+    ctx.strokeStyle = "rgba(230, 255, 180, 0.55)"; ctx.lineWidth = 1.8; // wet shine
+    ctx.beginPath(); ctx.moveTo(m.x, m.y - 1.5); ctx.quadraticCurveTo(mx, my2 - 1.5, tip.x, tip.y - 1.5); ctx.stroke();
     ctx.lineCap = "butt";
-    ctx.fillStyle = "#e8607e"; ctx.strokeStyle = "#7a1d33"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(tip.x, tip.y, 5.5, 0, 7); ctx.fill(); ctx.stroke();
+    // a fat gloopy blob on the end, with a drip hanging off it
+    const wob = Math.sin(t * 20) * 1.2;
+    ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(tip.x + 1, tip.y + 6 + wob, 2.5, 4 + wob, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, 6.5 + wob * 0.4, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(230, 255, 180, 0.7)";
+    ctx.beginPath(); ctx.ellipse(tip.x - 2, tip.y - 2.5, 2.2, 1.3, -0.5, 0, 7); ctx.fill();
   }
   const cx = s.x + SIZE / 2;
   // stick to the surface you're on: squash toward it
