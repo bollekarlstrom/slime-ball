@@ -31,12 +31,6 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { keys[e.code] = false; });
 // some browsers (Safari) only allow sound after a click or tap, so those turn it on too
 for (const ev of ["pointerdown", "touchend", "click"]) addEventListener(ev, () => Sound.unlock());
-// on the title screen, clicking the "sound" line in the top left restarts the sound and plays a test
-canvas.addEventListener("pointerdown", (e) => {
-  if (game.state !== "title") return;
-  const r = canvas.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
-  if (x < 460 && y < 50) Sound.test();
-});
 const held = {
   left: () => keys.ArrowLeft || keys.KeyA,
   right: () => keys.ArrowRight || keys.KeyD,
@@ -47,18 +41,31 @@ const tonguePressed = () => pressed.KeyX || pressed.KeyC || pressed.ShiftLeft ||
 const jumpPressed = () => pressed.Space || pressed.ArrowUp || pressed.KeyW || pressed.KeyZ;
 
 // ---- squelchy sounds ----------------------------------------------------
-// The sounds are made by code (no sound files), but they're PLAYED like a normal audio file,
-// the same way YouTube plays sound. When the game loads it "records" every sound once, in the
-// background and faster than real time, into little WAV files, and then plays those.
-// (Playing them live through the browser's game-sound engine came out silent, or a whole
-// minute late, on some Macs.)
-
-// the synthesizer: builds a sound out of wobbly oscillators and noise
-const Synth = {
-  ac: null, sfx: null,
-  now() { return this.ac.currentTime + 0.03; },
-  tone(f0, f1, dur, type = "sine", vol = 0.15, at = 0) {
-    const t = this.now() + at, o = this.ac.createOscillator(), g = this.ac.createGain();
+const Sound = {
+  ac: null,
+  muted: false,
+  unlock() {
+    if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (!this.sfx) {
+      // all sound effects go through a volume knob and a limiter (so loud splats don't crackle)
+      this.sfx = this.ac.createGain(); this.sfx.gain.value = 1.8;
+      const limiter = this.ac.createDynamicsCompressor();
+      limiter.threshold.value = -10; limiter.knee.value = 6; limiter.ratio.value = 8;
+      this.sfx.connect(limiter).connect(this.ac.destination);
+    }
+    if (this.ac.state !== "running") {
+      this.ac.resume().then(() => {
+        // a silent blip helps Safari actually start, then a little "bloop" says sound is on
+        const b = this.ac.createBufferSource(); b.buffer = this.ac.createBuffer(1, 1, 22050); b.connect(this.ac.destination); b.start();
+        if (!this.greeted) { this.greeted = true; this.bloop(0, 300, 0.15, 0.08); }
+      }).catch(() => {});
+    }
+  },
+  // is sound actually playing? (browsers block it until you click or press a key)
+  on() { return !!this.ac && this.ac.state === "running"; },
+  tone(f0, f1, dur, type = "sine", vol = 0.15) {
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
     o.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -67,8 +74,9 @@ const Synth = {
     o.connect(g).connect(this.sfx);
     o.start(t); o.stop(t + dur);
   },
-  squelch(vol = 0.25, dur = 0.15, freq = 700, at = 0) {
-    const t = this.now() + at, n = Math.floor(this.ac.sampleRate * dur);
+  squelch(vol = 0.25, dur = 0.15, freq = 700) {
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, n = Math.floor(this.ac.sampleRate * dur);
     const buf = this.ac.createBuffer(1, n, this.ac.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
     const src = this.ac.createBufferSource(), f = this.ac.createBiquadFilter(), g = this.ac.createGain();
@@ -80,10 +88,16 @@ const Synth = {
     src.connect(f).connect(g).connect(this.sfx);
     src.start(t);
   },
+  jump() { this.tone(180, 520, 0.16, "sine", 0.18); },
+  land(v) { this.squelch(Math.min(0.35, v / 2500), 0.12, 500); },
+  stick() { this.squelch(0.3, 0.1, 1400); this.tone(300, 120, 0.08, "triangle", 0.08); },
+  slip() { this.tone(400, 120, 0.35, "triangle", 0.08); },
+  lick() { this.tone(500, 1400, 0.08, "triangle", 0.07); this.squelch(0.12, 0.05, 2200); },
+  grab() { if (!this.ac || this.muted) return; this.squelch(0.28, 0.08, 1700); this.bloop(0.02, 380, 0.14, 0.07); },
   // --- wet building blocks, scheduled `at` seconds from now ---
   // a bubble popping: a quick sine that slides UP (that's what makes it sound wet)
   bloop(at, f, vol = 0.12, dur = 0.06) {
-    const ac = this.ac, t = this.now() + at, o = ac.createOscillator(), g = ac.createGain();
+    const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
     o.type = "sine";
     o.frequency.setValueAtTime(f, t);
     o.frequency.exponentialRampToValueAtTime(f * 2.6, t + dur);
@@ -95,7 +109,7 @@ const Synth = {
   },
   // gurgly noise: a narrow filter sweeps through noise and wobbles fast, like goo sloshing
   slosh(at, dur, f0, f1, vol, wobble = 22) {
-    const ac = this.ac, t = this.now() + at, n = Math.floor(ac.sampleRate * dur);
+    const ac = this.ac, t = ac.currentTime + at, n = Math.floor(ac.sampleRate * dur);
     const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
@@ -114,7 +128,7 @@ const Synth = {
   },
   // a low wobbly "glorp" that sinks down
   glorp(at, f0, f1, dur, vol) {
-    const ac = this.ac, t = this.now() + at, o = ac.createOscillator(), g = ac.createGain();
+    const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
     const lfo = ac.createOscillator(), lg = ac.createGain();
     o.type = "sine";
     o.frequency.setValueAtTime(f0, t);
@@ -127,125 +141,35 @@ const Synth = {
     o.connect(g).connect(this.sfx);
     o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
   },
-};
-
-// every sound: [how long it is, how many random versions to make, how to make it]
-const RECIPES = {
-  jump: [0.25, 1, (s) => s.tone(180, 520, 0.16, "sine", 0.18)],
-  land: [0.2, 2, (s) => s.squelch(0.35, 0.12, 500)],
-  stick: [0.2, 2, (s) => { s.squelch(0.3, 0.1, 1400); s.tone(300, 120, 0.08, "triangle", 0.08); }],
-  slip: [0.45, 1, (s) => s.tone(400, 120, 0.35, "triangle", 0.08)],
-  lick: [0.15, 2, (s) => { s.tone(500, 1400, 0.08, "triangle", 0.07); s.squelch(0.12, 0.05, 2200); }],
-  grab: [0.15, 2, (s) => { s.squelch(0.28, 0.08, 1700); s.bloop(0.02, 380, 0.14, 0.07); }],
   // SPLORCH: a wet smack, a sinking glorp, a sloshy gurgle, lots of popping bubbles, then drips
-  die: [1.6, 3, (s) => {
-    s.squelch(0.5, 0.18, 2200);             // the smack
-    s.slosh(0, 0.55, 1600, 180, 0.6, 24);   // splorch
-    s.slosh(0.12, 0.6, 500, 140, 0.5, 13);  // slower gurgle
-    s.glorp(0, 260, 50, 0.6, 0.35);         // the sinking blob
-    for (let i = 0; i < 14; i++) s.bloop(0.05 + Math.random() * 0.9, 180 + Math.random() * 520, 0.06 + Math.random() * 0.1, 0.04 + Math.random() * 0.05);
-    for (let i = 0; i < 4; i++) s.bloop(0.8 + i * 0.18 + Math.random() * 0.1, 700 + Math.random() * 500, 0.05, 0.03); // drip... drip...
-  }],
+  die() {
+    if (!this.ac || this.muted) return;
+    this.squelch(0.5, 0.18, 2200);             // the smack
+    this.slosh(0, 0.55, 1600, 180, 0.6, 24);   // splorch
+    this.slosh(0.12, 0.6, 500, 140, 0.5, 13);  // slower gurgle
+    this.glorp(0, 260, 50, 0.6, 0.35);         // the sinking blob
+    for (let i = 0; i < 14; i++) this.bloop(0.05 + Math.random() * 0.9, 180 + Math.random() * 520, 0.06 + Math.random() * 0.1, 0.04 + Math.random() * 0.05);
+    for (let i = 0; i < 4; i++) this.bloop(0.8 + i * 0.18 + Math.random() * 0.1, 700 + Math.random() * 500, 0.05, 0.03); // drip... drip...
+  },
   // the puddle slurps itself back together
-  reform: [0.45, 2, (s) => {
-    s.slosh(0, 0.35, 160, 1400, 0.35, 18);
-    for (let i = 0; i < 6; i++) s.bloop(i * 0.05, 200 + i * 90, 0.08, 0.05);
-  }],
+  reform() {
+    if (!this.ac || this.muted) return;
+    this.slosh(0, 0.35, 160, 1400, 0.35, 18);
+    for (let i = 0; i < 6; i++) this.bloop(i * 0.05, 200 + i * 90, 0.08, 0.05);
+  },
   // tiny wet "pat" while rolling along the ground
-  pat: [0.1, 5, (s) => s.squelch(0.16 + Math.random() * 0.06, 0.06, 700 + Math.random() * 500)],
+  pat() {
+    if (!this.ac || this.muted) return;
+    this.squelch(0.16 + Math.random() * 0.06, 0.06, 700 + Math.random() * 500);
+  },
   // tiny sticky "tck" while crawling on walls and ceilings
-  creep: [0.1, 5, (s) => {
-    s.bloop(0, 140 + Math.random() * 120, 0.1, 0.04);
-    s.squelch(0.09, 0.04, 1500 + Math.random() * 600);
-  }],
-  win: [0.8, 1, (s) => [0, 0.12, 0.24, 0.42].forEach((d, i) => s.tone(130 * (i + 2), 130 * (i + 2) * 1.02, 0.3, "triangle", 0.12, d))],
-  ghost: [0.2, 3, (s) => s.squelch(0.12, 0.12, 800 + Math.random() * 500)], // a ghost splatting in the replay
-  menu: [0.1, 1, (s) => s.bloop(0, 500, 0.08, 0.05)],
-  hello: [0.15, 1, (s) => s.bloop(0, 300, 0.15, 0.08)], // "sound is on!"
-  test: [0.45, 1, (s) => [0, 0.12, 0.24].forEach((d, i) => s.bloop(d, 300 + i * 150, 0.2, 0.09))], // bloop bloop BLOOP
+  creep() {
+    if (!this.ac || this.muted) return;
+    this.bloop(0, 140 + Math.random() * 120, 0.1, 0.04);
+    this.squelch(0.09, 0.04, 1500 + Math.random() * 600);
+  },
+  win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
 };
-
-// turn sound samples into a WAV file the browser can play
-function toWav(d, rate) {
-  const n = d.length, out = new DataView(new ArrayBuffer(44 + n * 2));
-  const str = (o, txt) => { for (let i = 0; i < txt.length; i++) out.setUint8(o + i, txt.charCodeAt(i)); };
-  str(0, "RIFF"); out.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
-  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
-  out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true);
-  str(36, "data"); out.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
-  return URL.createObjectURL(new Blob([out], { type: "audio/wav" }));
-}
-// "record" one sound, faster than real time, without playing it
-async function recordSound(make, dur) {
-  const rate = 44100, OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const oc = new OC(1, Math.ceil(rate * (dur + 0.05)), rate);
-  Synth.ac = oc;
-  // all sound effects go through a volume knob and a limiter (so loud splats don't crackle)
-  Synth.sfx = oc.createGain(); Synth.sfx.gain.value = 1.8;
-  const limiter = oc.createDynamicsCompressor();
-  limiter.threshold.value = -10; limiter.knee.value = 6; limiter.ratio.value = 8;
-  Synth.sfx.connect(limiter).connect(oc.destination);
-  make(Synth);
-  const buf = await oc.startRendering();
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] *= 1.5; // a bit louder (the WAV can take it)
-  return toWav(d, rate);
-}
-
-const Sound = {
-  muted: false,
-  ready: false,    // all sounds recorded?
-  unlocked: false, // has the player clicked or pressed a key yet? (browsers wait for that)
-  allowed: false,  // did the browser actually let a sound play?
-  urls: {}, pool: [], next: 0,
-  async build() {
-    try {
-      for (const [name, [dur, versions, make]] of Object.entries(RECIPES)) {
-        this.urls[name] = [];
-        for (let i = 0; i < versions; i++) this.urls[name].push(await recordSound(make, dur));
-      }
-      this.ready = true;
-      if (this.unlocked) this.play("hello");
-    } catch (e) { console.warn("could not make the sounds", e); }
-  },
-  // browsers only allow sound after you click or press a key, so the first one switches it on
-  unlock() {
-    if (this.unlocked) return;
-    this.unlocked = true;
-    const silent = toWav(new Float32Array(64), 8000);
-    for (let i = 0; i < 16; i++) { // a few players, so sounds can overlap
-      const a = new Audio(); a.preload = "auto"; a.src = silent;
-      a.play().then(() => { this.allowed = true; }).catch(() => {});
-      this.pool.push(a);
-    }
-    if (this.ready) this.play("hello");
-  },
-  play(name, vol = 1) {
-    if (this.muted || !this.ready || !this.unlocked) return;
-    const list = this.urls[name];
-    const a = this.pool[this.next++ % this.pool.length];
-    a.src = list[Math.floor(Math.random() * list.length)];
-    a.volume = Math.max(0, Math.min(1, vol));
-    a.play().then(() => { this.allowed = true; }).catch(() => {});
-  },
-  // clicking "sound: ON" on the title plays this
-  test() { this.muted = false; this.unlock(); this.play("test"); },
-  // is sound working? (browsers block it until you click or press a key)
-  on() { return this.ready && this.unlocked && this.allowed; },
-  jump() { this.play("jump"); },
-  land(v) { this.play("land", Math.min(0.35, v / 2500) / 0.35); },
-  stick() { this.play("stick"); },
-  slip() { this.play("slip"); },
-  lick() { this.play("lick"); },
-  grab() { this.play("grab"); },
-  die() { this.play("die"); },
-  reform() { this.play("reform"); },
-  pat() { this.play("pat"); },
-  creep() { this.play("creep"); },
-  win() { this.play("win"); },
-};
-Sound.build();
 
 // ---- the level ----------------------------------------------------------
 let level, cols, rows, exitBox, startX, startY, stains, bgCanvas;
@@ -1092,7 +1016,7 @@ function updateReplay(dt) {
     r.popped.add(n); // this ghost splats where you died
     const g = ghostAt(a, r.t);
     splat(g.x + SIZE / 2, g.y + SIZE / 2, 25, 300, 2, 6);
-    Sound.play("ghost");
+    Sound.squelch(0.12, 0.12, 800 + Math.random() * 500);
   });
   if (r.t >= r.len) r.after += dt;
   if (r.after > 0.8 || ((pressed.Space || pressed.Enter) && game.stateTime > 0.3)) endReplay();
@@ -1168,7 +1092,7 @@ function update(dt) {
   if (game.state === "title") {
     if (pressed.ArrowUp || pressed.KeyW || pressed.ArrowDown || pressed.KeyS || pressed.ArrowLeft || pressed.KeyA || pressed.ArrowRight || pressed.KeyD) {
       game.menu = 1 - game.menu;
-      Sound.play("menu");
+      if (Sound.on() && !Sound.muted) Sound.bloop(0, 400 + game.menu * 200, 0.08, 0.05);
     }
     if (go) { game.deaths = 0; if (game.menu === 0) game.start(0); else game.startRun(); }
   }
@@ -1315,7 +1239,7 @@ function drawTitle(t) {
   });
   uglyText(game.menu === 0 ? "the 7 levels" : `random floors, 3 lives${game.best ? "  -  best: depth " + game.best : ""}`, W / 2, 532, 15, "#fffbe0", "center", 0);
   if (Math.floor(t * 2) % 2) uglyText("← → to pick, SPACE to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
-  uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON  (click here for a test sound)" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
+  uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
 
 let last = performance.now();
