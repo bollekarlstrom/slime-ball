@@ -30,6 +30,18 @@ const UPGRADES = {
   life:    { name: "EXTRA LIFE",    text: "one more life (max 5)" },
   rubbery: { name: "RUBBERY",       text: "bounce off one spike hit" },
 };
+// ---- floor twists (run mode) ---------------------------------------------
+// from depth 2, every floor gets a random surprise
+const TWISTS = {
+  slippery: { name: "SLIPPERY SEWER", text: "the floor is slick. you slide!" },
+  dark:     { name: "LIGHTS OUT",     text: "you can only see close to you" },
+  goo:      { name: "RISING GOO",     text: "toxic goo is filling up. hurry!" },
+  floaty:   { name: "LOW GRAVITY",    text: "everything is floaty" },
+  balls:    { name: "ANGRY BALLS",    text: "the spiky balls are fast and furious" },
+  hyper:    { name: "HYPER SEWER",    text: "everything is faster!" },
+};
+const twist = (id) => game.mode === "run" && game.twist === id;
+
 const perk = (id) => (game.mode === "run" ? game.perks[id] || 0 : 0);
 const gripTime = () => GRIP_TIME * (1 + 0.4 * perk("sticky"));
 const crawlSpeed = () => CRAWL * (1 + 0.25 * perk("crawler"));
@@ -395,6 +407,7 @@ function updateSlime(dt) {
   if (s.dead) {
     s.deadTimer -= dt;
     if (s.deadTimer <= 0 && game.mode === "run" && game.lives <= 0) return game.runOver();
+    if (s.deadTimer <= 0 && twist("goo")) game.gooY = Math.max(game.gooY, rows * T + 30); // the goo sinks back down
     if (s.deadTimer <= 0) { spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
     return;
   }
@@ -463,13 +476,14 @@ function updateSlime(dt) {
     }
   } else {
     // running and jumping
-    const accel = s.onGround ? GROUND_ACCEL : AIR_ACCEL;
+    const accel = s.onGround ? (twist("slippery") ? 700 : GROUND_ACCEL) : AIR_ACCEL; // SLIPPERY: hard to start and stop
     // flung by the tongue: if you don't steer, you keep going at running speed instead of stopping
     const target = s.flinging && !dir ? Math.sign(s.vx) * RUN : dir * RUN;
     if (s.vx < target) s.vx = Math.min(target, s.vx + accel * dt);
     else if (s.vx > target) s.vx = Math.max(target, s.vx - accel * dt);
-    s.vy = Math.min(900, s.vy + GRAVITY * dt);
-    if (!held.up() && !keys.Space && s.vy < -200 && !s.bouncing && !s.wallJumping) s.vy += GRAVITY * dt * 1.2; // short hop (not for wall jumps: those always go full height)
+    const grav = GRAVITY * (twist("floaty") ? 0.5 : 1); // LOW GRAVITY
+    s.vy = Math.min(twist("floaty") ? 500 : 900, s.vy + grav * dt);
+    if (!held.up() && !keys.Space && s.vy < -200 && !s.bouncing && !s.wallJumping) s.vy += grav * dt * 1.2; // short hop (not for wall jumps: those always go full height)
 
     s.coyote = s.onGround ? 0.1 : s.coyote - dt;
     s.wallGrace = (s.wallGrace || 0) - dt;
@@ -535,6 +549,7 @@ function updateSlime(dt) {
     if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return hurt();
   }
   if (moverHits(s.x, s.y, SIZE, SIZE, levelTime)) return hurt();
+  if (twist("goo") && s.y + SIZE > game.gooY + 8) return die(); // into the toxic goo
   // the drain
   if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
   if (s.y > rows * T + 100) die();
@@ -752,7 +767,11 @@ function drawTiles(camX, camY) {
       ctx.fillStyle = "rgba(60, 40, 20, 0.35)";
       for (let k = 0; k < 3; k++) ctx.fillRect(x + rnd(seed, k) * 26, y + rnd(seed, k + 5) * 26, 4, 3);
       // grass-ish fuzz on top edges, lumpy shading on the bottom
-      if (!isSolid(tileAt(c, r - 1))) { ctx.fillStyle = "#6b8f22"; wobblyRect(x, y - 3, T, 7, seed + 3, 2); ctx.fill(); }
+      if (!isSolid(tileAt(c, r - 1))) {
+        ctx.fillStyle = twist("slippery") ? "#9fe4f2" : "#6b8f22"; // SLIPPERY: wet, shiny tops
+        wobblyRect(x, y - 3, T, 7, seed + 3, 2); ctx.fill();
+        if (twist("slippery")) { ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x + 4 + rnd(seed, 1) * 14, y - 2, 8, 2); }
+      }
       if (!isSolid(tileAt(c, r + 1))) { ctx.fillStyle = "rgba(40,25,10,0.4)"; ctx.fillRect(x, y + T - 5, T, 5); }
       ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5;
       wobblyRect(x, y, T, T, seed, 1.5); ctx.stroke();
@@ -809,6 +828,18 @@ function drawTiles(camX, camY) {
   }
 }
 
+// ANGRY BALLS: every ball goes much faster, and a ball pops up and down in the biggest spike pits
+function angryBalls(floor) {
+  floor.movers = floor.movers.map(([c0, r0, c1, r1, period, phase]) => [c0, r0, c1, r1, period / 1.8, phase]);
+  const row = floor.map[10], pits = [];
+  for (let c = 0; c < row.length; c++) if (row[c] === "^") {
+    let e = c; while (row[e + 1] === "^") e++;
+    if (e - c + 1 >= 4) pits.push([c, e]);
+    c = e;
+  }
+  for (const [a, b] of pits.slice(0, 4)) floor.movers.push([Math.floor((a + b) / 2), 5, Math.floor((a + b) / 2), 9, 2.2, Math.random()]);
+}
+
 // moving spiky balls, with a faint dotted line showing where they go
 function drawMovers(lt) {
   for (const m of movers) {
@@ -844,6 +875,20 @@ function drawMovers(lt) {
     ctx.fillStyle = "#9a1d1d"; ctx.beginPath(); ctx.arc(p.x + Math.sign(slime.x + SIZE / 2 - p.x) * 1.5, p.y - 1, 2.2, 0, 7); ctx.fill();
     ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(p.x - 6, p.y - 8); ctx.lineTo(p.x + 5, p.y - 5); ctx.stroke(); // angry brow
+  }
+}
+
+// RISING GOO: a bubbling green lake that creeps up from below
+function drawRisingGoo(t) {
+  const top = game.gooY, x0 = camX - 20, x1 = camX + W + 20;
+  ctx.fillStyle = "rgba(120, 205, 40, 0.88)"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x0, rows * T + 200);
+  for (let x = x0; x <= x1; x += 16) ctx.lineTo(x, top + Math.sin(x * 0.05 + t * 3) * 4 + Math.sin(x * 0.13 - t * 5) * 2);
+  ctx.lineTo(x1, rows * T + 200); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(220, 255, 160, 0.7)"; // bubbles
+  for (let i = 0; i < 14; i++) {
+    const bx = x0 + ((i * 97 + t * 30) % (W + 40)), by = top + 10 + ((i * 53) % 40) - ((t * 20 + i * 7) % 20);
+    ctx.beginPath(); ctx.arc(bx, by, 2 + (i % 3), 0, 7); ctx.fill();
   }
 }
 
@@ -1154,13 +1199,13 @@ const game = {
   index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
   depth: 1, lives: 3, best: Number(localStorage.getItem(BEST_KEY)) || 0, newBest: false,
   start(i) {
-    this.mode = "story";
+    this.mode = "story"; this.twist = null;
     this.index = i;
     loadLevel(i);
     this.state = "playing"; this.stateTime = 0;
   },
   startRun() {
-    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false; this.perks = {}; this.nextPerk = null;
+    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false; this.perks = {}; this.nextPerk = null; this.twist = null;
     this.startFloor();
   },
   startFloor() {
@@ -1168,8 +1213,18 @@ const game = {
     this.activePerk = this.nextPerk; this.nextPerk = null;
     this.perks = this.activePerk ? { [this.activePerk]: 1 } : {};
     this.shield = this.perks.rubbery || 0;
+    // a surprise twist from depth 2 on (never the same twice in a row)
+    const ids = Object.keys(TWISTS).filter((id) => id !== this.twist);
+    this.twist = this.depth >= 2 ? ids[Math.floor(Math.random() * ids.length)] : null;
     this.floor = buildFloor(this.depth);
+    if (this.twist === "balls") angryBalls(this.floor);
     loadLevel(this.floor);
+    if (this.twist === "goo") {
+      // the goo starts below the floor and reaches the floor level after about
+      // 2x the time it takes to just run straight through, plus a few seconds
+      this.gooY = rows * T + 30;
+      this.gooSpeed = (this.gooY - 300) / ((cols * T) / RUN * 2 + 6);
+    }
     this.state = "playing"; this.stateTime = 0;
   },
   // 3 random upgrades you can still take
@@ -1229,9 +1284,11 @@ function update(dt) {
   else if (game.state === "replay") { updateReplay(dt); updateGoo(dt); }
   else {
     if (pressed.KeyR) die();
-    levelTime += dt;
-    updateSlime(dt);
-    updateGoo(dt);
+    const pdt = twist("hyper") ? dt * 1.35 : dt; // HYPER SEWER: the whole floor runs fast
+    levelTime += pdt;
+    if (twist("goo") && !slime.dead) game.gooY -= game.gooSpeed * pdt;
+    updateSlime(pdt);
+    updateGoo(pdt);
   }
   for (const k in pressed) delete pressed[k];
 }
@@ -1258,7 +1315,15 @@ function draw() {
   // in the replay the spiky balls move along with the try that made it
   drawMovers(replay ? attempts[attempts.length - 1].t0 + replay.t : levelTime);
   if (replay) drawReplay(t); else if (!(slime.invuln > 0 && Math.floor(t * 16) % 2)) drawSlime(t);
+  if (twist("goo") && !replay) drawRisingGoo(t);
   ctx.restore();
+  // LIGHTS OUT: everything is dark except a circle around the slime
+  if (twist("dark") && game.state === "playing") {
+    const sx = slime.x + SIZE / 2 - camX, sy = slime.y + SIZE / 2 - camY;
+    const g = ctx.createRadialGradient(sx, sy, 60, sx, sy, 170);
+    g.addColorStop(0, "rgba(10, 8, 4, 0)"); g.addColorStop(1, "rgba(10, 8, 4, 0.97)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
 
   // goo splattered on the screen
   for (const g of screenGoo) {
@@ -1296,8 +1361,10 @@ function draw() {
     }
     uglyText(`best: ${game.best}`, W - 52 - slots * 30, 34, 16, "#fffbe0", "right", 0.02);
     // your upgrades, small, under the depth
-    if (game.activePerk) uglyText(`this floor: ${UPGRADES[game.activePerk].name.toLowerCase()}`, 16, 58, 14, "#c8f08a", "left", 0);
-    if (game.shield > 0) uglyText(`rubbery bounces left: ${game.shield}`, 16, 78, 14, "#ffb0d0", "left", 0);
+    let hy = 58;
+    if (game.twist) { uglyText(`twist: ${TWISTS[game.twist].name.toLowerCase()}`, 16, hy, 14, "#ffcf6a", "left", 0); hy += 20; }
+    if (game.activePerk) { uglyText(`upgrade: ${UPGRADES[game.activePerk].name.toLowerCase()}`, 16, hy, 14, "#c8f08a", "left", 0); hy += 20; }
+    if (game.shield > 0) uglyText(`rubbery bounces left: ${game.shield}`, 16, hy, 14, "#ffb0d0", "left", 0);
   } else {
     uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
     uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
@@ -1307,6 +1374,16 @@ function draw() {
   if (game.stateTime < 6 && game.state === "playing" && L.hint) {
     ctx.globalAlpha = Math.min(1, 6 - game.stateTime);
     uglyText(L.hint, W / 2, H - 22, 17, "#fffbe0", "center", 0.01);
+    ctx.globalAlpha = 1;
+  }
+  // the TWIST! banner at the start of a floor
+  if (game.mode === "run" && game.twist && game.state === "playing" && game.stateTime < 3.2) {
+    const a = Math.min(1, (3.2 - game.stateTime) * 2), pop = Math.max(0, 0.4 - game.stateTime) * 2;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = "rgba(30, 20, 5, 0.6)"; ctx.fillRect(0, H / 2 - 85, W, 150);
+    uglyText("TWIST!", W / 2, H / 2 - 35, 40 + pop * 30, "#ff9a4a", "center", -0.06 + Math.sin(t * 8) * 0.03);
+    uglyText(TWISTS[game.twist].name, W / 2, H / 2 + 15, 44, "#f4e04a", "center", 0.03);
+    uglyText(TWISTS[game.twist].text, W / 2, H / 2 + 50, 20, "#fffbe0", "center", 0);
     ctx.globalAlpha = 1;
   }
   if (replay) {
