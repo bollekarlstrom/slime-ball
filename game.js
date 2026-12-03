@@ -17,6 +17,7 @@ const CRAWL = 200;          // speed while stuck to a wall or ceiling
 const GRIP_TIME = 3.0;      // seconds you can hang on before you slide off
 const GRIP_REFILL = 1.5;     // grip regained per second on the ground (1 = full)
 const BOUNCE = 0.38;        // how much a hard landing bounces you back up
+const BIG_FALL = 820;       // landing faster than this is a big fall (a comic word, and you get dizzy)
 const SIZE = 24;            // the slime's hitbox
 
 // ---- input --------------------------------------------------------------
@@ -91,9 +92,9 @@ const Sound = {
   },
   // is sound actually playing? (browsers block it until you click or press a key)
   on() { return !!this.ac && this.ac.state === "running"; },
-  tone(f0, f1, dur, type = "sine", vol = 0.15) {
+  tone(f0, f1, dur, type = "sine", vol = 0.15, at = 0) {
     if (!this.ac || this.muted) return;
-    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    const t = this.ac.currentTime + at, o = this.ac.createOscillator(), g = this.ac.createGain();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
     o.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -117,7 +118,12 @@ const Sound = {
     src.start(t);
   },
   jump() { this.tone(180, 520, 0.16, "sine", 0.18); },
-  land(v) { this.squelch(Math.min(0.35, v / 2500), 0.12, 500); },
+  // a wet, squishy landing (squishier the harder you land)
+  land(v) {
+    if (!this.ac || this.muted) return;
+    this.squelch(Math.min(0.35, v / 2500), 0.12, 500);
+    if (v > 300) { this.slosh(0, 0.18, 900, 220, Math.min(0.3, v / 2600), 30); this.bloop(0.03, 150 + Math.random() * 90, 0.1, 0.05); }
+  },
   stick() { this.squelch(0.3, 0.1, 1400); this.tone(300, 120, 0.08, "triangle", 0.08); },
   slip() { this.tone(400, 120, 0.35, "triangle", 0.08); },
   lick() { this.tone(500, 1400, 0.08, "triangle", 0.07); this.squelch(0.12, 0.05, 2200); },
@@ -125,6 +131,7 @@ const Sound = {
   // --- wet building blocks, scheduled `at` seconds from now ---
   // a bubble popping: a quick sine that slides UP (that's what makes it sound wet)
   bloop(at, f, vol = 0.12, dur = 0.06) {
+    if (!this.ac || this.muted) return;
     const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
     o.type = "sine";
     o.frequency.setValueAtTime(f, t);
@@ -196,6 +203,42 @@ const Sound = {
     this.bloop(0, 140 + Math.random() * 120, 0.1, 0.04);
     this.squelch(0.09, 0.04, 1500 + Math.random() * 600);
   },
+  // BUUURP: a low wobbly growl (after eating a snot knob)
+  burp(at = 0, vol = 0.2) {
+    if (!this.ac || this.muted) return;
+    const ac = this.ac, t = ac.currentTime + at, len = 0.28 + Math.random() * 0.12;
+    const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+    const f0 = 90 + Math.random() * 35;
+    o.type = "sawtooth"; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 0.72, t + len);
+    lfo.frequency.value = 26 + Math.random() * 8; lg.gain.value = 16; lfo.connect(lg).connect(o.frequency);
+    f.type = "lowpass"; f.Q.value = 5; f.frequency.setValueAtTime(950, t); f.frequency.linearRampToValueAtTime(380, t + len);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+    g.gain.setValueAtTime(vol, t + len * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(f).connect(g).connect(this.sfx);
+    o.start(t); lfo.start(t); o.stop(t + len + 0.02); lfo.stop(t + len + 0.02);
+  },
+  // pfffrrt: a tiny fart on a jump, now and then
+  fart() {
+    if (!this.ac || this.muted) return;
+    const ac = this.ac, t = ac.currentTime, len = 0.3 + Math.random() * 0.2;
+    const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+    const f0 = 75 + Math.random() * 30;
+    o.type = "sawtooth"; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 1.25, t + len);
+    lfo.frequency.value = 38; lg.gain.value = 30; lfo.connect(lg).connect(o.frequency);
+    f.type = "lowpass"; f.Q.value = 3; f.frequency.value = 600;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(f).connect(g).connect(this.sfx);
+    o.start(t); lfo.start(t); o.stop(t + len + 0.02); lfo.stop(t + len + 0.02);
+    this.slosh(0, len * 0.8, 400, 150, 0.12, 40);
+  },
+  // a spiky ball laughing at you: "ha ha ha"
+  laugh(at = 0) {
+    if (!this.ac || this.muted) return;
+    for (let i = 0; i < 4; i++) this.tone(520 - i * 45, 380 - i * 40, 0.1, "square", 0.05, at + i * 0.13);
+  },
+  yawn() { this.tone(240, 360, 0.35, "triangle", 0.08); this.tone(360, 140, 0.8, "triangle", 0.08, 0.35); },
+  snore() { if (!this.ac || this.muted) return; this.glorp(0, 80, 60, 0.7, 0.1); },
+  pop() { if (!this.ac || this.muted) return; this.bloop(0, 700, 0.14, 0.05); },
   win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
 };
 
@@ -211,7 +254,7 @@ function loadLevel(i) {
   cols = Math.max(...L.map.map((r) => r.length));
   level = L.map.map((r) => r.padEnd(cols, ".").split(""));
   stains = []; knobs = [];
-  if (typeof popups !== "undefined") popups.length = 0;
+  if (typeof popups !== "undefined") { popups.length = 0; puffs.length = 0; }
   if (typeof hangers !== "undefined") hangers.length = 0;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -255,6 +298,7 @@ function spawn() {
     onGround: false, stuck: null, // null | "left" | "right" | "ceil"
     grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
     sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null, invuln: 0, flinging: false,
+    idle: 0, dizzy: 0, mood: null,
   });
 }
 
@@ -307,6 +351,7 @@ function onPlatform(s) {
 }
 
 function stick(side) {
+  if (Math.random() < 0.35) comic(slime.x + SIZE / 2, slime.y - 12, ["SHLUCK!", "SPLAT!", "STICK!", "SHLORP!"]);
   const s = slime;
   s.stuck = side; s.vx = 0; s.vy = 0; s.flinging = false;
   Sound.stick();
@@ -357,8 +402,9 @@ function updateTongue(dt) {
       tg.phase = "pull";
       if (s.stuck) unstick(false);
       s.onGround = false;
-      Sound.grab();
+      Sound.grab(); Sound.burp(0.18, 0.14);
       splat(tg.k.x, tg.k.y, 5, 120, 1, 3);
+      comic(tg.k.x, tg.k.y - 20, ["SLURP!", "SHLUPP!", "YOINK!", "SLORP!"], false, true);
     }
   }
 }
@@ -398,7 +444,7 @@ function wallJump(side) {
 function unstick(slipped) {
   slime.stuck = null;
   slime.detachTimer = 0.18;
-  if (slipped) { slime.noRegrip = true; Sound.slip(); }
+  if (slipped) { slime.noRegrip = true; Sound.slip(); comic(slime.x + SIZE / 2, slime.y - 12, ["UH OH!", "NOOO!", "WHOOPS!"], false, true); }
 }
 
 function updateSlime(dt) {
@@ -499,6 +545,11 @@ function updateSlime(dt) {
       s.vy = -jumpPower(); s.jumpBuffer = 0; s.coyote = 0; s.bouncing = false;
       s.sx = 0.7; s.sy = 1.35;
       Sound.jump();
+      if (Math.random() < 0.12) { // pfffrt (now and then)
+        Sound.fart();
+        for (let i = 0; i < 5; i++) puffs.push({ x: s.x + SIZE / 2 + (Math.random() - 0.5) * 10, y: s.y + SIZE, vx: (Math.random() - 0.5) * 60, vy: 10 + Math.random() * 30, r: 4 + Math.random() * 4, life: 0.9 });
+        comic(s.x + SIZE / 2 - s.face * 26, s.y + SIZE + 4, ["PFFT!", "PRRRT!", "TOOT!"], false, true);
+      }
     }
 
     const fallSpeed = s.vy;
@@ -518,6 +569,10 @@ function updateSlime(dt) {
       else s.bouncing = false;
       Sound.land(fallSpeed);
       splat(s.x + SIZE / 2, s.y + SIZE, Math.min(10, fallSpeed / 90));
+      if (fallSpeed > BIG_FALL) { // a big fall: a comic word, and you're dizzy for a moment
+        comic(s.x + SIZE / 2, s.y - 12, s.bouncing ? ["BOING!", "SPROING!", "BOINK!"] : ["SPLORT!", "FLUMP!", "SPLUT!", "SPLOT!"]);
+        s.dizzy = 1.4;
+      }
       addStain("floor");
     }
     if (s.onGround) {
@@ -535,6 +590,8 @@ function updateSlime(dt) {
     }
   }
 
+  updateMood(s, dt, dir);
+
   // wobble back to round
   s.sx += (1 - s.sx) * Math.min(1, dt * 10);
   s.sy += (1 - s.sy) * Math.min(1, dt * 10);
@@ -550,11 +607,65 @@ function updateSlime(dt) {
     const box = spikeBox(tileAt(c, r), c, r);
     if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return hurt();
   }
-  if (moverHits(s.x, s.y, SIZE, SIZE, levelTime)) return hurt();
+  const ball = moverHit(s.x, s.y, SIZE, SIZE, levelTime);
+  if (ball) {
+    hurt();
+    if (s.dead) { // got you! the ball laughs
+      ball.laughUntil = game.time + 2;
+      const p = moverPos(ball, levelTime);
+      setTimeout(() => comic(p.x, p.y - 30, ["HAHA!", "HEHEHE!", "HA HA HA!"], false, true), 350);
+      Sound.laugh(0.4);
+    }
+    return;
+  }
   if (twist("goo") && s.y + SIZE > game.gooY + 8) return die(); // into the toxic goo
   // the drain
   if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
   if (s.y > rows * T + 100) die();
+}
+
+// ---- the slime's face: what it feels right now --------------------------
+const IDLE_PICK = 4, IDLE_YAWN = 7, IDLE_SLEEP = 8.8, BUBBLE = 2.6; // seconds of standing still
+function dangerNear(s) {
+  const c0 = Math.floor((s.x - 34) / T), c1 = Math.floor((s.x + SIZE + 34) / T);
+  const r0 = Math.floor((s.y - 30) / T), r1 = Math.floor((s.y + SIZE + 40) / T);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if ("^v<>".includes(tileAt(c, r))) return true;
+  for (const m of movers) { const p = moverPos(m, levelTime); if (Math.hypot(p.x - s.x - SIZE / 2, p.y - s.y - SIZE / 2) < 95) return true; }
+  return twist("goo") && game.gooY - (s.y + SIZE) < 70;
+}
+function updateMood(s, dt, dir) {
+  s.dizzy = Math.max(0, (s.dizzy || 0) - dt);
+  // standing still with no keys pressed: first he picks his nose, then yawns, then falls asleep
+  const anyKey = Object.values(keys).some(Boolean);
+  const idleNow = s.onGround && !anyKey && !dir && !s.tongue && !s.stuck && Math.abs(s.vx) < 5;
+  const before = s.idle || 0;
+  if (!idleNow) {
+    if (before > IDLE_SLEEP) comic(s.x + SIZE / 2, s.y - 14, ["HUH?!", "WHA?!", "I'M UP!"], false, true);
+    s.idle = 0;
+  } else {
+    s.idle = before + dt;
+    const cross = (at) => before < at && s.idle >= at;
+    if (cross(IDLE_PICK + 2.6)) { // flick the booger
+      Sound.bloop(0, 500, 0.1, 0.05);
+      goo.push({ x: s.x + SIZE / 2 + s.face * 6, y: s.y + 6, px: s.x + SIZE / 2, py: s.y + 6, vx: s.face * 220, vy: -200, r: 2.5, life: 2 });
+    }
+    if (cross(IDLE_YAWN)) { Sound.yawn(); comic(s.x + SIZE / 2, s.y - 14, ["YAAAWN", "*yawn*"], false, true); }
+    if (s.idle > IDLE_SLEEP) { // asleep: a snot bubble grows, then pops; a snore now and then
+      const a = (before - IDLE_SLEEP) % BUBBLE, b = (s.idle - IDLE_SLEEP) % BUBBLE;
+      if (before > IDLE_SLEEP && b < a) { Sound.pop(); splat(s.x + SIZE / 2 + s.face * 4, s.y + SIZE / 2, 4, 90, 1, 2); }
+      if (before > IDLE_SLEEP && a < BUBBLE * 0.3 && b >= BUBBLE * 0.3) Sound.snore();
+    }
+  }
+  // the face, most important first
+  const near = (b) => b && Math.hypot(b.x + b.w / 2 - s.x - SIZE / 2, b.y + b.h / 2 - s.y - SIZE / 2) < 110;
+  s.mood = s.stuck && s.grip < 0.35 ? "panting"
+    : s.dizzy > 0 ? "dizzy"
+    : dangerNear(s) ? "scared"
+    : near(exitBox) ? "smug"
+    : s.idle > IDLE_SLEEP ? "asleep"
+    : s.idle > IDLE_YAWN ? "yawn"
+    : s.idle > IDLE_PICK ? "pick"
+    : null;
 }
 
 // the part of a spike tile that hurts (forgiving: only the pointy tips)
@@ -573,14 +684,15 @@ function moverPos(m, t) {
 }
 const MOVER_R = 13;     // how big the ball looks (without spikes)
 const MOVER_HIT = 12;   // how close is too close (a bit forgiving)
-function moverHits(px, py, w, h, t) {
+function moverHit(px, py, w, h, t) { // which spiky ball is touching this box (or null)
   for (const m of movers) {
     const p = moverPos(m, t);
     const nx = Math.max(px, Math.min(p.x, px + w)), ny = Math.max(py, Math.min(p.y, py + h));
-    if ((p.x - nx) ** 2 + (p.y - ny) ** 2 < MOVER_HIT * MOVER_HIT) return true;
+    if ((p.x - nx) ** 2 + (p.y - ny) ** 2 < MOVER_HIT * MOVER_HIT) return m;
   }
-  return false;
+  return null;
 }
+const moverHits = (px, py, w, h, t) => !!moverHit(px, py, w, h, t);
 // is this spot anywhere near a spiky ball's path? (you shouldn't come back to life there)
 function nearMoverPath(x, y) {
   const cx = x + SIZE / 2, cy = y + SIZE / 2;
@@ -615,7 +727,7 @@ function hurt() {
     s.vy = -620; s.vx = -s.vx * 0.5; s.sx = 1.5; s.sy = 0.6; s.invuln = 1.0;
     s.wallJumping = true; s.onGround = false;
     Sound.squelch(0.35, 0.12, 1800); Sound.tone(200, 700, 0.15, "sine", 0.15);
-    popups.push({ x: s.x + SIZE / 2, y: s.y - 10, text: "BOING!", life: 1.2 });
+    comic(s.x + SIZE / 2, s.y - 14, ["BOING!", "SPROING!", "BOINK!"], true);
     splat(s.x + SIZE / 2, s.y + SIZE / 2, 12);
     return;
   }
@@ -647,12 +759,22 @@ function die() {
     screenGoo.push({ x: 60 + Math.random() * (W - 120), y: 40 + Math.random() * (H - 140), r: 18 + Math.random() * 40,
       slide: 8 + Math.random() * 25, drip: 0, life: 2.6 + Math.random(), seed: Math.random() * 100 });
   }
-  popups.push({ x: cx, y: s.y - 10, text: pick(["SPLORCH!", "BLEEEH", "GROSS!", "SQUELCH!", "SPLAT!"]), life: 1.4 });
+  comic(cx, s.y - 14, ["SPLAT!", "SPLORCH!", "SQUELCH!", "BLEEEH!", "KA-SPLOOSH!", "GROSS!"], true);
   game.shake = 0.45;
 }
 
 // ---- goo: particles, drips and stains ----------------------------------
-const goo = [], drips = [], popups = [], eyes = [], hangers = [], screenGoo = [];
+const goo = [], drips = [], popups = [], eyes = [], hangers = [], screenGoo = [], puffs = [];
+// comic-book sound words that pop up: comic(x, y, ["SPLAT!", ...]). big = with a jagged burst behind it.
+// small ones don't pile up on top of each other (force skips that)
+const COMIC_COLORS = ["#f4e04a", "#ff9a3a", "#9be03a", "#ff78b0", "#78dcff"];
+let comicCool = 0;
+function comic(x, y, words, big = false, force = false) {
+  if (!big && !force && comicCool > 0) return;
+  comicCool = 0.35;
+  const life = big ? 1.4 : 1.0;
+  popups.push({ x, y, text: pick(words), life, max: life, big, tilt: (Math.random() - 0.5) * 0.5, color: pick(COMIC_COLORS) });
+}
 function splat(x, y, n, speed = 260, rMin = 2, rMax = 6) {
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * speed;
@@ -704,7 +826,9 @@ function updateGoo(dt) {
     if (solidAt(d.x, d.y)) { stains.push({ x: d.x, y: d.y, r: 2 + Math.random() * 3 }); d.life = 0; }
   }
   for (const p of popups) { p.y -= 30 * dt; p.life -= dt; }
-  for (const arr of [goo, drips, popups, eyes, screenGoo]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].life <= 0) arr.splice(i, 1);
+  comicCool -= dt;
+  for (const p of puffs) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.95; p.vy -= 20 * dt; p.r += 14 * dt; p.life -= dt; }
+  for (const arr of [goo, drips, popups, eyes, screenGoo, puffs]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].life <= 0) arr.splice(i, 1);
 }
 
 // ---- deliberately ugly drawing ------------------------------------------
@@ -871,12 +995,41 @@ function drawMovers(lt) {
     ctx.fillStyle = "rgba(120, 160, 40, 0.6)"; // mould spots
     ctx.beginPath(); ctx.arc(-4, 3, 3.5, 0, 7); ctx.arc(5, -4, 2.5, 0, 7); ctx.fill();
     ctx.restore();
-    // an angry eye that doesn't spin
-    ctx.fillStyle = "#f4f0d0"; ctx.beginPath(); ctx.arc(p.x, p.y - 1, 5, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = "#9a1d1d"; ctx.beginPath(); ctx.arc(p.x + Math.sign(slime.x + SIZE / 2 - p.x) * 1.5, p.y - 1, 2.2, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#2b1d10"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(p.x - 6, p.y - 8); ctx.lineTo(p.x + 5, p.y - 5); ctx.stroke(); // angry brow
+    drawBallFace(m, p);
+  }
+}
+// a face that doesn't spin: angry, an evil grin when you get close, and it laughs when it gets you
+function drawBallFace(m, p) {
+  const laughing = (m.laughUntil || 0) > game.time;
+  const dx = slime.x + SIZE / 2 - p.x, dy = slime.y + SIZE / 2 - p.y, close = !slime.dead && Math.hypot(dx, dy) < 120;
+  const x = p.x, y = p.y + (laughing ? Math.sin(game.time * 40) * 1.5 : 0);
+  const dark = "#2b1d10";
+  for (const side of [-1, 1]) {
+    const ex = x + side * 5, ey = y - 3;
+    if (laughing) { // eyes squeezed shut with laughter, and tears
+      ctx.strokeStyle = dark; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ex, ey + 1.5, 3, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+      ctx.fillStyle = "#9fd8ff"; ctx.beginPath(); ctx.arc(ex + side * 3, ey + 3 + (game.time * 20 % 6), 1.4, 0, 7); ctx.fill();
+      continue;
+    }
+    ctx.fillStyle = "#f4f0d0"; ctx.strokeStyle = dark; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(ex, ey, 3.6, 0, 7); ctx.fill(); ctx.stroke();
+    const d = Math.hypot(dx, dy) || 1;
+    ctx.fillStyle = "#9a1d1d"; ctx.beginPath(); ctx.arc(ex + dx / d * 1.4, ey + dy / d * 1.4, 1.7, 0, 7); ctx.fill();
+    ctx.strokeStyle = dark; ctx.lineWidth = 2.2; // angry eyebrows, slanting down to the middle
+    ctx.beginPath(); ctx.moveTo(ex + side * 4.5, ey - 6.5); ctx.lineTo(ex - side * 3, ey - 3.5); ctx.stroke();
+  }
+  ctx.strokeStyle = dark; ctx.lineWidth = 1.5;
+  if (laughing) { // HA HA HA: a big open mouth
+    const open = 3 + Math.abs(Math.sin(game.time * 20)) * 2.5;
+    ctx.fillStyle = "#3a0a0a"; ctx.beginPath(); ctx.moveTo(x - 6, y + 3); ctx.quadraticCurveTo(x, y + 3 + open * 2, x + 6, y + 3); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#e86a6a"; ctx.beginPath(); ctx.ellipse(x, y + 3 + open, 2.5, 1.3, 0, 0, 7); ctx.fill();
+  } else if (close) { // an evil grin full of teeth
+    ctx.fillStyle = "#f4f0d0"; ctx.beginPath(); ctx.moveTo(x - 7, y + 2); ctx.quadraticCurveTo(x, y + 10, x + 7, y + 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); for (let k = -1; k <= 1; k++) { ctx.moveTo(x + k * 3, y + 3); ctx.lineTo(x + k * 3, y + 6.5); } ctx.stroke();
+  } else { // a grumpy frown with gritted teeth
+    ctx.fillStyle = "#f4f0d0"; ctx.beginPath(); ctx.rect(x - 5, y + 3, 10, 4); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); for (let k = -1; k <= 1; k++) { ctx.moveTo(x + k * 2.5, y + 3); ctx.lineTo(x + k * 2.5, y + 7); } ctx.stroke();
   }
 }
 
@@ -1010,26 +1163,11 @@ function drawSlime(t, s = slime) {
   }
   ctx.restore();
 
-  // mismatched googly eyes that look where you're going
-  const lookX = Math.max(-2.5, Math.min(2.5, s.vx / 80 + (s.stuck ? 0 : s.face))), lookY = Math.max(-2.5, Math.min(2.5, s.vy / 200));
-  const ey = s.y + SIZE / 2 - 4 * s.sy;
-  s.blink = (t % 3.7 < 0.12);
-  for (const [dx, rad] of [[-5, 5.5], [5, 4]]) {
-    const ex = cx + dx * s.sx;
-    ctx.fillStyle = "#fffef0"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(ex, ey, rad, 0, 7); ctx.fill(); ctx.stroke();
-    if (s.blink) { ctx.fillStyle = "#2f4a0c"; ctx.fillRect(ex - rad, ey - 1, rad * 2, 2); continue; }
-    ctx.fillStyle = "#111";
-    ctx.beginPath(); ctx.arc(ex + lookX * (rad / 5.5), ey + lookY * (rad / 5.5), rad * 0.45, 0, 7); ctx.fill();
-  }
-  // mouth: worried when the grip is low
-  ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2;
-  ctx.beginPath();
+  // the face: mismatched googly eyes and a mouth that show how he feels
+  const mood = s === slime && game.state === "playing" ? s.mood : null;
+  drawFace(t, s, cx, look, grip, mood);
   const my = s.y + SIZE / 2 + 6 * s.sy;
-  if (s.stuck && grip < 0.35) { ctx.moveTo(cx - 5, my + 2); ctx.quadraticCurveTo(cx, my - 3, cx + 5, my + 2); }
-  else { ctx.moveTo(cx - 5, my); ctx.quadraticCurveTo(cx + 1, my + 5, cx + 6, my - 1); }
-  ctx.stroke();
-  if (look === "tongue" && !tip) { // LONG TONGUE: it just hangs out of his mouth, all the time
+  if (look === "tongue" && !tip && mood !== "yawn" && mood !== "panting") { // LONG TONGUE: it just hangs out of his mouth, all the time
     const wag = Math.sin(t * 6) * 3, tx = cx + 2 + s.face * 4, ty = my + 13;
     ctx.lineCap = "round";
     ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 7;
@@ -1069,6 +1207,117 @@ function drawSlime(t, s = slime) {
   }
 }
 
+// the slime's face. mood: null | "scared" | "dizzy" | "panting" | "smug" | "pick" | "yawn" | "asleep"
+function drawFace(t, s, cx, look, grip, mood) {
+  const ey = s.y + SIZE / 2 - 4 * s.sy, my = s.y + SIZE / 2 + 6 * s.sy;
+  const dark = "#2f4a0c", body = look === "rubbery" ? "#f2709e" : "#8fd13a";
+  let lookX = Math.max(-2.5, Math.min(2.5, s.vx / 80 + (s.stuck ? 0 : s.face))), lookY = Math.max(-2.5, Math.min(2.5, s.vy / 200));
+  s.blink = (t % 3.7 < 0.12);
+  const closedLine = (ex, rad, up) => { // a closed eye: a curved line (up = happy ^)
+    ctx.strokeStyle = dark; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(ex, ey + (up ? 2 : -2), rad * 0.8, up ? Math.PI * 1.15 : 0.15 * Math.PI, up ? Math.PI * 1.85 : 0.85 * Math.PI); ctx.stroke();
+  };
+  for (const [dx, rad0] of [[-5, 5.5], [5, 4]]) {
+    const ex = cx + dx * s.sx;
+    let rad = rad0;
+    if (mood === "asleep") { closedLine(ex, rad, false); continue; }
+    if (mood === "smug") { closedLine(ex, rad, true); continue; }
+    if (mood === "yawn") { // squeezed shut: > <
+      ctx.strokeStyle = dark; ctx.lineWidth = 2; const k = dx < 0 ? 1 : -1;
+      ctx.beginPath(); ctx.moveTo(ex - k * 3, ey - 3); ctx.lineTo(ex + k * 2, ey); ctx.lineTo(ex - k * 3, ey + 3); ctx.stroke();
+      continue;
+    }
+    if (mood === "scared") rad *= 1.3;
+    ctx.fillStyle = "#fffef0"; ctx.strokeStyle = dark; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ex, ey, rad, 0, 7); ctx.fill(); ctx.stroke();
+    if (mood === "dizzy") { // spinning spiral eyes
+      ctx.strokeStyle = "#111"; ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let k = 0; k <= 20; k++) { const a = k * 0.7 + t * 14 * (dx < 0 ? 1 : -1), rr = (k / 20) * rad * 0.85; k ? ctx.lineTo(ex + Math.cos(a) * rr, ey + Math.sin(a) * rr) : ctx.moveTo(ex, ey); }
+      ctx.stroke(); continue;
+    }
+    if (s.blink && mood !== "scared") { ctx.fillStyle = dark; ctx.fillRect(ex - rad, ey - 1, rad * 2, 2); continue; }
+    let px = lookX * (rad / 5.5), py = lookY * (rad / 5.5), pr = rad * 0.45;
+    if (mood === "scared") { pr = rad * 0.22; px += (Math.random() - 0.5) * 1.2; py += (Math.random() - 0.5) * 1.2; } // tiny trembling pupils
+    if (mood === "pick") { px = -Math.sign(dx) * rad * 0.4 + s.face * 0.5; py = rad * 0.3; } // cross-eyed, looking at the finger
+    if (mood === "panting") py = rad * 0.35;
+    ctx.fillStyle = "#111";
+    ctx.beginPath(); ctx.arc(ex + px, ey + py, pr, 0, 7); ctx.fill();
+    if (mood === "panting") { // heavy, tired eyelids
+      ctx.fillStyle = body; ctx.beginPath(); ctx.arc(ex, ey, rad, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = dark; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ex - rad, ey); ctx.lineTo(ex + rad, ey); ctx.stroke();
+    }
+  }
+  // the mouth
+  ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.fillStyle = "#3a1a10";
+  ctx.beginPath();
+  if (mood === "scared") { // a wobbly, scared zigzag
+    for (let k = 0; k <= 6; k++) { const x = cx - 6 + k * 2, y = my + 1 + (k % 2 ? -1.6 : 1.6) + Math.sin(t * 40) * 0.5; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+  } else if (mood === "dizzy") { // a woozy wavy line
+    for (let k = 0; k <= 10; k++) { const x = cx - 6 + k * 1.2, y = my + 1 + Math.sin(k * 1.2 + t * 8) * 1.8; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+  } else if (mood === "panting") { // open, gasping, tongue out
+    const open = 2.5 + (Math.sin(t * 16) + 1) * 1.8;
+    ctx.ellipse(cx, my + 1, 4, open, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#e86a8a"; ctx.beginPath(); ctx.ellipse(cx + 1, my + 1 + open * 0.6, 2.6, 2, 0, 0, 7); ctx.fill();
+  } else if (mood === "yawn") { // a huuuge yawn
+    const open = 3 + Math.min(1, (s.idle - IDLE_YAWN) * 2) * 4;
+    ctx.ellipse(cx, my + 1, 5, open, 0, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (mood === "asleep") { // a little "o", breathing
+    ctx.arc(cx + 1, my + 1, 1.6 + Math.sin(t * 2) * 0.5, 0, 7); ctx.stroke();
+  } else if (mood === "smug") { // a big lopsided grin with one tooth
+    ctx.moveTo(cx - 7, my - 2); ctx.quadraticCurveTo(cx, my + 7, cx + 8, my - 4); ctx.quadraticCurveTo(cx + 1, my + 2, cx - 7, my - 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fffef0"; ctx.fillRect(cx - 1, my - 0.5, 3, 3);
+  } else if (s.stuck && grip < 0.35) {
+    ctx.moveTo(cx - 5, my + 2); ctx.quadraticCurveTo(cx, my - 3, cx + 5, my + 2); ctx.stroke();
+  } else { ctx.moveTo(cx - 5, my); ctx.quadraticCurveTo(cx + 1, my + 5, cx + 6, my - 1); ctx.stroke(); }
+
+  // extras around the head
+  const top = s.y + SIZE / 2 - (SIZE / 2 + 3) * s.sy;
+  if (mood === "dizzy") { // little stars going round
+    for (let k = 0; k < 3; k++) {
+      const a = t * 6 + k * 2.1, x = cx + Math.cos(a) * 14, y = top - 3 + Math.sin(a) * 4;
+      ctx.fillStyle = "#f4e04a"; ctx.strokeStyle = "#5a4a10"; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) { const b = i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? 1.5 : 3.5; i ? ctx.lineTo(x + Math.cos(b) * rr, y + Math.sin(b) * rr) : ctx.moveTo(x + Math.cos(b) * rr, y + Math.sin(b) * rr); }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  }
+  if (mood === "scared" || mood === "panting") { // sweat drops
+    for (let k = 0; k < 2; k++) {
+      const ph = (t * 1.6 + k * 0.5) % 1, x = cx + (k ? 1 : -1) * (14 + ph * 4), y = top + 6 + ph * 10;
+      ctx.globalAlpha = 1 - ph;
+      ctx.fillStyle = "#bfe8ff"; ctx.strokeStyle = "#3a6a8a"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.quadraticCurveTo(x + 3, y + 1, x, y + 2.5); ctx.quadraticCurveTo(x - 3, y + 1, x, y - 4); ctx.fill(); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (mood === "pick") { // a little slime finger digging between the eyes
+    const ph = s.idle - IDLE_PICK, dig = Math.sin(ph * 9) * 1.5, out = ph > 2.4 ? Math.min(1, (ph - 2.4) * 5) : 0;
+    const fx = cx + s.face * 1, fy = ey + 4 + dig - out * 4, bx = cx + s.face * 12, by = s.y + SIZE - 4;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = dark; ctx.lineWidth = 5.5; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + s.face * 6, fy + 6, fx, fy); ctx.stroke();
+    ctx.strokeStyle = body; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + s.face * 6, fy + 6, fx, fy); ctx.stroke();
+    ctx.lineCap = "butt";
+    if (out > 0) { ctx.fillStyle = "#b6e04a"; ctx.strokeStyle = dark; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(fx, fy - 2, 2.2, 0, 7); ctx.fill(); ctx.stroke(); } // got one
+  }
+  if (mood === "asleep") {
+    // a snot bubble that grows... and pops
+    const ph = ((s.idle - IDLE_SLEEP) % BUBBLE) / BUBBLE, r = 2 + ph * ph * 10;
+    const bx = cx + s.face * (3 + r * 0.7), by = ey + 4;
+    ctx.fillStyle = "rgba(190, 240, 120, 0.45)"; ctx.strokeStyle = "rgba(60, 110, 10, 0.8)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.beginPath(); ctx.arc(bx - r * 0.35, by - r * 0.35, r * 0.22, 0, 7); ctx.fill();
+    // Z z z floating up
+    for (let k = 0; k < 3; k++) {
+      const ph2 = ((s.idle - IDLE_SLEEP) * 0.6 + k / 3) % 1;
+      ctx.globalAlpha = Math.min(1, (1 - ph2) * 2);
+      uglyText("Z", cx - s.face * (8 + ph2 * 14), top - 4 - ph2 * 26, 9 + ph2 * 8, "#fffbe0", "center", -0.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
 function drawGoo() {
   for (const st of stains) {
     ctx.fillStyle = `rgba(110, 170, 40, ${st.a || 0.5})`;
@@ -1104,14 +1353,40 @@ function drawGoo() {
     ctx.beginPath(); ctx.arc(e.x + Math.cos(e.spin) * e.r * 0.45, e.y + Math.sin(e.spin) * e.r * 0.45, e.r * 0.45, 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
-  ctx.textAlign = "center";
-  for (const p of popups) {
-    ctx.globalAlpha = Math.min(1, p.life * 2);
-    ctx.font = `bold 18px ${FONT}`;
-    ctx.lineWidth = 4; ctx.strokeStyle = "#2a1a08"; ctx.strokeText(p.text, p.x, p.y);
-    ctx.fillStyle = "#f4e04a"; ctx.fillText(p.text, p.x, p.y);
+  // fart clouds
+  for (const p of puffs) {
+    ctx.fillStyle = `rgba(160, 190, 70, ${Math.min(0.5, p.life * 0.7)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
   }
-  ctx.globalAlpha = 1;
+}
+
+// comic words: they pop in big, wobble, then fade
+function drawPopups() {
+  ctx.textAlign = "center"; ctx.lineJoin = "round";
+  for (const p of popups) {
+    const max = p.max || 1.2, age = max - p.life, size = p.big ? 30 : 20;
+    const pop = age < 0.1 ? 0.3 + age / 0.1 * 1.1 : age < 0.2 ? 1.4 - (age - 0.1) / 0.1 * 0.4 : 1; // overshoot, then settle
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, p.life * 3);
+    ctx.translate(p.x, p.y); ctx.rotate((p.tilt || 0) + Math.sin(age * 16) * 0.05); ctx.scale(pop, pop);
+    ctx.font = `bold ${size}px ${FONT}`;
+    if (p.big) { // a jagged comic-book burst behind the word
+      const w = ctx.measureText(p.text).width / 2 + 16, h = size * 0.95;
+      ctx.beginPath();
+      for (let k = 0; k <= 22; k++) {
+        const a = (k / 22) * Math.PI * 2, rr = k % 2 ? 0.74 : 1 + 0.08 * Math.sin(k * 7.3);
+        const px = Math.cos(a) * w * rr, py = Math.sin(a) * h * rr - size * 0.3;
+        k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "#fffbe0"; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = "#2a1a08"; ctx.stroke();
+    }
+    ctx.lineWidth = size / 4; ctx.strokeStyle = "#2a1a08"; ctx.strokeText(p.text, 0, 0);
+    ctx.fillStyle = p.color || "#f4e04a"; ctx.fillText(p.text, 0, 0);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1; ctx.lineJoin = "miter";
 }
 
 function uglyText(str, x, y, size, color = "#f4e04a", align = "center", tilt = 0) {
@@ -1250,6 +1525,7 @@ const game = {
   finishLevel() {
     if (this.state !== "playing") return;
     Sound.win();
+    comic(slime.x + SIZE / 2, slime.y - 16, ["WHEEE!", "BLUB BLUB!", "FLUSH!", "SEE YA!"], true);
     recordFrame(0, true); endAttempt(false);
     startReplay();
     this.state = "replay";
@@ -1318,6 +1594,7 @@ function draw() {
   drawMovers(replay ? attempts[attempts.length - 1].t0 + replay.t : levelTime);
   if (replay) drawReplay(t); else if (!(slime.invuln > 0 && Math.floor(t * 16) % 2)) drawSlime(t);
   if (twist("goo") && !replay) drawRisingGoo(t);
+  drawPopups();
   ctx.restore();
   // LIGHTS OUT: everything is dark except a circle around the slime
   if (twist("dark") && game.state === "playing") {
