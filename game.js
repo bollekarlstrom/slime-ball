@@ -1283,12 +1283,13 @@ function drawFace(t, s, cx, look, grip, mood) {
       ctx.closePath(); ctx.fill(); ctx.stroke();
     }
   }
-  if (mood === "scared" || mood === "panting") { // sweat drops
+  if (mood === "scared" || mood === "panting") { // he sweats slime: gloopy green drops, stretching as they fall
     for (let k = 0; k < 2; k++) {
-      const ph = (t * 1.6 + k * 0.5) % 1, x = cx + (k ? 1 : -1) * (14 + ph * 4), y = top + 6 + ph * 10;
-      ctx.globalAlpha = 1 - ph;
-      ctx.fillStyle = "#bfe8ff"; ctx.strokeStyle = "#3a6a8a"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.quadraticCurveTo(x + 3, y + 1, x, y + 2.5); ctx.quadraticCurveTo(x - 3, y + 1, x, y - 4); ctx.fill(); ctx.stroke();
+      const ph = (t * 1.4 + k * 0.5) % 1, x = cx + (k ? 1 : -1) * (18 + ph * 5), y = top + 4 + ph * 14, st = 1 + ph * 0.8;
+      ctx.globalAlpha = Math.min(1, (1 - ph) * 2);
+      ctx.fillStyle = body; ctx.strokeStyle = dark; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(x, y - 5 * st); ctx.quadraticCurveTo(x + 4, y + 1, x, y + 3.5); ctx.quadraticCurveTo(x - 4, y + 1, x, y - 5 * st); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(240, 255, 200, 0.8)"; ctx.beginPath(); ctx.arc(x - 1, y, 1, 0, 7); ctx.fill(); // wet shine
     }
     ctx.globalAlpha = 1;
   }
