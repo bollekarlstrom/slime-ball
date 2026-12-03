@@ -831,13 +831,20 @@ function drawSlime(t, s = slime) {
   const tip = tongueTip(s);
   if (tip) {
     const m = mouthOf(s), mx = (m.x + tip.x) / 2, my2 = (m.y + tip.y) / 2 + 6 + Math.sin(t * 30) * 2;
-    const curve = () => { ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke(); };
-    ctx.lineCap = "round";
+    // a crooked, wiggly tongue: points along a sagging curve, pushed sideways in a wobbly zigzag
+    const len = Math.hypot(tip.x - m.x, tip.y - m.y) || 1, nx = -(tip.y - m.y) / len, ny = (tip.x - m.x) / len;
+    const pts = [];
+    for (let k = 0; k <= 18; k++) {
+      const u = k / 18, a = (1 - u) * (1 - u), b = 2 * u * (1 - u), c = u * u;
+      const bend = Math.sin(u * Math.PI) * (5 + len * 0.02) * Math.sin(u * 13 - t * 22) + Math.sin(u * 31 + 2) * 1.5 * Math.sin(u * Math.PI);
+      pts.push([a * m.x + b * mx + c * tip.x + nx * bend, a * m.y + b * my2 + c * tip.y + ny * bend]);
+    }
+    const curve = (oy = 0) => { ctx.beginPath(); pts.forEach(([px, py], k) => k ? ctx.lineTo(px, py + oy) : ctx.moveTo(px, py + oy)); ctx.stroke(); };
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 9; curve();          // dark outline
     ctx.strokeStyle = "#8fd13a"; ctx.lineWidth = 6; curve();          // slimy green
-    ctx.strokeStyle = "rgba(230, 255, 180, 0.55)"; ctx.lineWidth = 1.8; // wet shine
-    ctx.beginPath(); ctx.moveTo(m.x, m.y - 1.5); ctx.quadraticCurveTo(mx, my2 - 1.5, tip.x, tip.y - 1.5); ctx.stroke();
-    ctx.lineCap = "butt";
+    ctx.strokeStyle = "rgba(230, 255, 180, 0.55)"; ctx.lineWidth = 1.8; curve(-1.5); // wet shine
+    ctx.lineCap = "butt"; ctx.lineJoin = "miter";
     // a fat gloopy blob on the end, with a drip hanging off it
     const wob = Math.sin(t * 20) * 1.2;
     ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2.5;
