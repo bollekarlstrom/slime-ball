@@ -20,6 +20,22 @@ const BOUNCE = 0.38;        // how much a hard landing bounces you back up
 const SIZE = 24;            // the slime's hitbox
 
 // ---- input --------------------------------------------------------------
+// ---- gross upgrades (run mode) -------------------------------------------
+// after every floor you pick 1 of 3; you keep it until the run ends. Most can stack.
+const UPGRADES = {
+  sticky:  { name: "EXTRA STICKY",  text: "grip lasts 40% longer",          max: 3 },
+  tongue:  { name: "LONG TONGUE",   text: "your tongue reaches further",     max: 2 },
+  crawler: { name: "FAST CRAWLER",  text: "crawl 25% faster on walls",       max: 2 },
+  bouncy:  { name: "BOUNCY",        text: "jump a little higher",            max: 2 },
+  life:    { name: "EXTRA LIFE",    text: "get one more life (max 5)",       max: 99 },
+  rubbery: { name: "RUBBERY",       text: "bounce off one spike hit per floor", max: 2 },
+};
+const perk = (id) => (game.mode === "run" ? game.perks[id] || 0 : 0);
+const gripTime = () => GRIP_TIME * (1 + 0.4 * perk("sticky"));
+const crawlSpeed = () => CRAWL * (1 + 0.25 * perk("crawler"));
+const jumpPower = () => JUMP * (1 + 0.08 * perk("bouncy"));
+const tongueRange = () => TONGUE_RANGE * (1 + 0.3 * perk("tongue"));
+
 const keys = {};
 const pressed = {};
 addEventListener("keydown", (e) => {
@@ -226,7 +242,7 @@ function spawn() {
     x: checkpoint ? checkpoint.x : startX, y: checkpoint ? checkpoint.y : startY, vx: 0, vy: 0,
     onGround: false, stuck: null, // null | "left" | "right" | "ceil"
     grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
-    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null,
+    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null, invuln: 0,
   });
 }
 
@@ -302,7 +318,7 @@ function knobInReach(s) {
   for (const k of knobs) {
     if (k === s.lastKnob && s.lastKnobTime > 0) continue; // just let go of this one: reach for the next
     const d = Math.hypot(k.x - m.x, k.y - m.y);
-    if (d > TONGUE_RANGE || !canSee(m.x, m.y, k.x, k.y)) continue;
+    if (d > tongueRange() || !canSee(m.x, m.y, k.x, k.y)) continue;
     const score = d + ((k.x - m.x) * s.face < -10 ? 120 : 0); // rather the one you're facing
     if (score < bestScore) { bestScore = score; best = k; }
   }
@@ -364,7 +380,7 @@ function tongueTip(s) {
 // leap off a wall, up and away from it (side: -1 = wall on the left, 1 = on the right)
 function wallJump(side) {
   const s = slime;
-  s.vx = -side * 330; s.vy = -JUMP * 0.88; s.wallJumping = true;
+  s.vx = -side * 330; s.vy = -jumpPower() * 0.88; s.wallJumping = true;
 }
 function unstick(slipped) {
   slime.stuck = null;
@@ -396,14 +412,14 @@ function updateSlime(dt) {
   if (s.tongue) updateTongue(dt);
   if (s.tongue && s.tongue.phase === "pull") tonguePull(dt);
   else if (s.stuck) {
-    s.grip -= dt / GRIP_TIME;
+    s.grip -= dt / gripTime();
     const wall = s.stuck !== "ceil";
     const side = s.stuck === "left" ? -1 : 1;
     if (wall) {
-      s.vy = ((held.down() ? 1 : 0) - (held.up() ? 1 : 0)) * CRAWL;
+      s.vy = ((held.down() ? 1 : 0) - (held.up() ? 1 : 0)) * crawlSpeed();
       s.vx = side * 5; // keep pressing into the wall
     } else {
-      s.vx = dir * CRAWL;
+      s.vx = dir * crawlSpeed();
       s.vy = -5; // keep pressing into the ceiling
     }
     // dripping
@@ -462,7 +478,7 @@ function updateSlime(dt) {
       s.sx = 0.7; s.sy = 1.3;
       Sound.jump();
     } else if (s.jumpBuffer > 0 && s.coyote > 0) {
-      s.vy = -JUMP; s.jumpBuffer = 0; s.coyote = 0; s.bouncing = false;
+      s.vy = -jumpPower(); s.jumpBuffer = 0; s.coyote = 0; s.bouncing = false;
       s.sx = 0.7; s.sy = 1.35;
       Sound.jump();
     }
@@ -506,14 +522,16 @@ function updateSlime(dt) {
   if (s.stuck === "ceil") { s.sx = Math.max(s.sx, 1.2); s.sy = Math.min(s.sy, 0.8); }
   else if (s.stuck) { s.sx = Math.min(s.sx, 0.8); s.sy = Math.max(s.sy, 1.15); }
 
-  // spikes
+  // spikes (RUBBERY: right after a bounce you can't get hurt for a moment)
+  s.invuln = Math.max(0, (s.invuln || 0) - dt);
+  if (s.invuln > 0) { if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel(); return; }
   const c0 = Math.floor(s.x / T) - 1, c1 = Math.floor((s.x + SIZE) / T) + 1;
   const r0 = Math.floor(s.y / T), r1 = Math.floor((s.y + SIZE) / T);
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
     const box = spikeBox(tileAt(c, r), c, r);
-    if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return die();
+    if (box && overlap(s.x, s.y, SIZE, SIZE, box)) return hurt();
   }
-  if (moverHits(s.x, s.y, SIZE, SIZE, levelTime)) return die();
+  if (moverHits(s.x, s.y, SIZE, SIZE, levelTime)) return hurt();
   // the drain
   if (overlap(s.x, s.y, SIZE, SIZE, exitBox)) game.finishLevel();
   if (s.y > rows * T + 100) die();
@@ -567,6 +585,22 @@ function safeSpot(x, y) {
 function overlap(x, y, w, h, b) { return x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y; }
 function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 
+// touched something pointy: RUBBERY bounces you off it, otherwise it's a splat
+function hurt() {
+  const s = slime;
+  if (game.mode === "run" && game.shield > 0) {
+    game.shield--;
+    if (s.stuck) unstick(false);
+    s.tongue = null;
+    s.vy = -620; s.vx = -s.vx * 0.5; s.sx = 1.5; s.sy = 0.6; s.invuln = 1.0;
+    s.wallJumping = true; s.onGround = false;
+    Sound.squelch(0.35, 0.12, 1800); Sound.tone(200, 700, 0.15, "sine", 0.15);
+    popups.push({ x: s.x + SIZE / 2, y: s.y - 10, text: "BOING!", life: 1.2 });
+    splat(s.x + SIZE / 2, s.y + SIZE / 2, 12);
+    return;
+  }
+  die();
+}
 function die() {
   const s = slime;
   if (s.dead) return;
@@ -733,7 +767,7 @@ function drawTiles(camX, camY) {
       }
     } else if (ch === "*") { // a snot knob: lick it to get yanked over
       const kx = x + T / 2, ky = y + T / 2, wob = Math.sin(game.time * 3 + c) * 1.5;
-      const reach = !slime.dead && game.state === "playing" && knobInReach(slime) && Math.hypot(kx - mouthOf(slime).x, ky - mouthOf(slime).y) <= TONGUE_RANGE;
+      const reach = !slime.dead && game.state === "playing" && knobInReach(slime) && Math.hypot(kx - mouthOf(slime).x, ky - mouthOf(slime).y) <= tongueRange();
       if (reach) { // glows when your tongue can reach it
         ctx.strokeStyle = `rgba(190, 255, 120, ${0.5 + 0.3 * Math.sin(game.time * 8)})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(kx, ky, 15, 0, 7); ctx.stroke();
@@ -1025,6 +1059,7 @@ function endReplay() {
   replay = null;
   game.state = game.mode === "run" || game.index + 1 < LEVELS.length ? "done" : "end";
   game.stateTime = 0;
+  if (game.mode === "run") game.offerUpgrades();
 }
 function drawReplay(t) {
   const r = replay;
@@ -1058,13 +1093,27 @@ const game = {
     this.state = "playing"; this.stateTime = 0;
   },
   startRun() {
-    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false;
+    this.mode = "run"; this.depth = 1; this.lives = 3; this.deaths = 0; this.newBest = false; this.perks = {};
     this.startFloor();
   },
   startFloor() {
+    this.shield = this.perks.rubbery || 0; // RUBBERY bounces refill every floor
     this.floor = buildFloor(this.depth);
     loadLevel(this.floor);
     this.state = "playing"; this.stateTime = 0;
+  },
+  // 3 random upgrades you can still take
+  offerUpgrades() {
+    const can = Object.keys(UPGRADES).filter((id) => (this.perks[id] || 0) < UPGRADES[id].max && !(id === "life" && this.lives >= 5));
+    for (let i = can.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [can[i], can[j]] = [can[j], can[i]]; }
+    this.choices = can.slice(0, 3); this.choice = 1 % this.choices.length;
+    this.state = "pick"; this.stateTime = 0;
+  },
+  takeUpgrade(id) {
+    if (id === "life") this.lives = Math.min(5, this.lives + 1);
+    else this.perks[id] = (this.perks[id] || 0) + 1;
+    Sound.squelch(0.3, 0.15, 1200); Sound.tone(300, 900, 0.2, "triangle", 0.12);
+    this.depth++; this.startFloor();
   },
   runOver() {
     // the deepest floor you got to counts (even if you didn't finish it)
@@ -1099,6 +1148,12 @@ function update(dt) {
   else if (game.state === "done") {
     if (go && game.stateTime > 0.5) { if (game.mode === "run") { game.depth++; game.startFloor(); } else game.start(game.index + 1); }
   }
+  else if (game.state === "pick") {
+    const n = game.choices.length;
+    if (pressed.ArrowLeft || pressed.KeyA) game.choice = (game.choice + n - 1) % n;
+    if (pressed.ArrowRight || pressed.KeyD) game.choice = (game.choice + 1) % n;
+    if (go && game.stateTime > 0.4) game.takeUpgrade(game.choices[game.choice]);
+  }
   else if (game.state === "gameover") { if (go && game.stateTime > 1) game.state = "title"; }
   else if (game.state === "end") { if (go && game.stateTime > 0.8) game.state = "title"; }
   else if (game.state === "replay") { updateReplay(dt); updateGoo(dt); }
@@ -1132,7 +1187,7 @@ function draw() {
   drawGoo();
   // in the replay the spiky balls move along with the try that made it
   drawMovers(replay ? attempts[attempts.length - 1].t0 + replay.t : levelTime);
-  if (replay) drawReplay(t); else drawSlime(t);
+  if (replay) drawReplay(t); else if (!(slime.invuln > 0 && Math.floor(t * 16) % 2)) drawSlime(t);
   ctx.restore();
 
   // goo splattered on the screen
@@ -1160,7 +1215,8 @@ function draw() {
   if (game.mode === "run") {
     uglyText(`DEPTH ${game.depth}`, 16, 34, 24, "#f4e04a", "left", -0.02);
     // lives: little slimes, grey when lost
-    for (let i = 0; i < 3; i++) {
+    const slots = Math.max(3, game.lives);
+    for (let i = 0; i < slots; i++) {
       const lx = W - 30 - i * 30, ly = 28, alive = i < game.lives;
       ctx.fillStyle = alive ? "#8fd13a" : "rgba(80, 80, 70, 0.6)"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.ellipse(lx, ly, 11, 9, 0, 0, 7); ctx.fill(); ctx.stroke();
@@ -1168,7 +1224,11 @@ function draw() {
       ctx.beginPath(); ctx.arc(lx - 4, ly - 2, 3, 0, 7); ctx.arc(lx + 4, ly - 2, 2.3, 0, 7); ctx.fill();
       if (alive) { ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(lx - 3.5, ly - 2, 1.3, 0, 7); ctx.arc(lx + 4.5, ly - 2, 1, 0, 7); ctx.fill(); }
     }
-    uglyText(`best: ${game.best}`, W - 112, 34, 16, "#fffbe0", "right", 0.02);
+    uglyText(`best: ${game.best}`, W - 52 - slots * 30, 34, 16, "#fffbe0", "right", 0.02);
+    // your upgrades, small, under the depth
+    const owned = Object.entries(game.perks).filter(([, n]) => n > 0).map(([id, n]) => UPGRADES[id].name.toLowerCase() + (n > 1 ? " x" + n : ""));
+    if (owned.length) uglyText(owned.join("  ·  "), 16, 58, 14, "#c8f08a", "left", 0);
+    if (game.shield > 0) uglyText(`rubbery bounces left: ${game.shield}`, 16, 78, 14, "#ffb0d0", "left", 0);
   } else {
     uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
     uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
@@ -1187,7 +1247,26 @@ function draw() {
     uglyText(fails ? `${fails} splat${fails > 1 ? "s" : ""} before you made it` : "no splats! perfectly disgusting", W / 2, H - 46, 20, "#ff9a7a", "center", 0.02);
     uglyText("SPACE to skip", W / 2, H - 18, 16, "#fffbe0");
   }
-  if (game.state === "done" && game.mode === "run") {
+  if (game.state === "pick") {
+    ctx.fillStyle = "rgba(30, 40, 10, 0.75)"; ctx.fillRect(0, 0, W, H);
+    uglyText(`DEPTH ${game.depth} CLEARED!`, W / 2, 110, 46, "#9be03a", "center", -0.04);
+    uglyText("pick a gross upgrade", W / 2, 155, 26, "#f4e04a", "center", 0.02);
+    const n = game.choices.length, cw = 250, gap = 30, x0 = W / 2 - (n * cw + (n - 1) * gap) / 2;
+    game.choices.forEach((id, i) => {
+      const u = UPGRADES[id], on = i === game.choice, x = x0 + i * (cw + gap), y = on ? 195 : 205;
+      const have = id === "life" ? 0 : game.perks[id] || 0;
+      ctx.fillStyle = on ? "#5d7a2a" : "#3d4a1e"; ctx.strokeStyle = on ? "#c8f08a" : "#2a1a08"; ctx.lineWidth = on ? 5 : 3;
+      wobblyRect(x, y, cw, 190, i * 7 + 3, 4); ctx.fill(); ctx.stroke();
+      // a little slimy blob on every card
+      ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(x + cw / 2, y + 48, 22 + Math.sin(t * 5 + i) * 2, 18 - Math.sin(t * 5 + i) * 2, 0, 0, 7); ctx.fill(); ctx.stroke();
+      uglyText(u.name, x + cw / 2, y + 108, 24, on ? "#f4e04a" : "#d8d0a0", "center", 0);
+      uglyText(u.text, x + cw / 2, y + 140, 15, "#fffbe0", "center", 0);
+      if (have) uglyText(`you have x${have}`, x + cw / 2, y + 170, 14, "#c8f08a", "center", 0);
+    });
+    if (Math.floor(t * 2) % 2) uglyText("← → to choose, SPACE to take it", W / 2, 440, 22, "#fffbe0", "center", 0.02);
+    uglyText(`lives: ${game.lives}`, W / 2, 480, 20, "#f4e04a", "center", 0);
+  } else if (game.state === "done" && game.mode === "run") {
     ctx.fillStyle = "rgba(30, 40, 10, 0.6)"; ctx.fillRect(0, 0, W, H);
     uglyText(`DEPTH ${game.depth} CLEARED!`, W / 2, 220, 52, "#9be03a", "center", -0.05);
     uglyText(`lives left: ${game.lives}`, W / 2, 285, 26, "#f4e04a");
