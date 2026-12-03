@@ -242,7 +242,7 @@ function spawn() {
     x: checkpoint ? checkpoint.x : startX, y: checkpoint ? checkpoint.y : startY, vx: 0, vy: 0,
     onGround: false, stuck: null, // null | "left" | "right" | "ceil"
     grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
-    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null, invuln: 0,
+    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null, invuln: 0, flinging: false,
   });
 }
 
@@ -296,7 +296,7 @@ function onPlatform(s) {
 
 function stick(side) {
   const s = slime;
-  s.stuck = side; s.vx = 0; s.vy = 0;
+  s.stuck = side; s.vx = 0; s.vy = 0; s.flinging = false;
   Sound.stick();
   splat(side === "left" ? s.x : side === "right" ? s.x + SIZE : s.x + SIZE / 2, side === "ceil" ? s.y : s.y + SIZE / 2, 6);
   addStain(side);
@@ -363,6 +363,7 @@ function tonguePull(dt) {
     s.tongue = null;
     s.vy -= 160; // a little fling upward as you let go
     s.wallJumping = true; // full flight, no short hop
+    s.flinging = true;    // and keep your speed: you don't have to hold the arrow to make it across
     s.detachTimer = 0;
   }
 }
@@ -463,7 +464,8 @@ function updateSlime(dt) {
   } else {
     // running and jumping
     const accel = s.onGround ? GROUND_ACCEL : AIR_ACCEL;
-    const target = dir * RUN;
+    // flung by the tongue: if you don't steer, you keep going at running speed instead of stopping
+    const target = s.flinging && !dir ? Math.sign(s.vx) * RUN : dir * RUN;
     if (s.vx < target) s.vx = Math.min(target, s.vx + accel * dt);
     else if (s.vx > target) s.vx = Math.max(target, s.vx - accel * dt);
     s.vy = Math.min(900, s.vy + GRAVITY * dt);
@@ -503,6 +505,7 @@ function updateSlime(dt) {
       addStain("floor");
     }
     if (s.onGround) {
+      s.flinging = false;
       s.grip = Math.min(1, s.grip + GRIP_REFILL * dt); s.noRegrip = false;
       if (safeSpot(s.x, s.y)) checkpoint = { x: s.x, y: s.y };
     }
@@ -767,7 +770,8 @@ function drawTiles(camX, camY) {
       }
     } else if (ch === "*") { // a snot knob: lick it to get yanked over
       const kx = x + T / 2, ky = y + T / 2, wob = Math.sin(game.time * 3 + c) * 1.5;
-      const reach = !slime.dead && game.state === "playing" && knobInReach(slime) && Math.hypot(kx - mouthOf(slime).x, ky - mouthOf(slime).y) <= tongueRange();
+      const target = !slime.dead && game.state === "playing" ? knobInReach(slime) : null;
+      const reach = target && target.x === kx && target.y === ky; // only the one your tongue would grab
       if (reach) { // glows when your tongue can reach it
         ctx.strokeStyle = `rgba(190, 255, 120, ${0.5 + 0.3 * Math.sin(game.time * 8)})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(kx, ky, 15, 0, 7); ctx.stroke();
