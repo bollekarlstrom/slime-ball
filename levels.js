@@ -2,7 +2,7 @@
 //   #  wall        ^  floor spikes     v  ceiling spikes
 //   >  wall with spikes on its right side   <  wall with spikes on its left side
 //   =  plank you can jump up through (↓ drops back down)
-//   S  start       E  exit (the drain)
+//   S  start       E  exit (the drain)    *  snot knob (lick it with X to zip over)
 // movers: moving spiky balls, [col, row, col2, row2, seconds there and back, phase 0..1 (optional)]
 // Rows can be different lengths; short rows are filled with empty space.
 // Everything outside the map counts as wall.
@@ -10,8 +10,7 @@
 const LEVELS = [
   {
     name: "Gross Beginnings",
-    hint: "Jump into a wall to stick to it. Arrows crawl. Touch the ground to refill your grip!",
-    movers: [[12, 9, 16, 9, 3.0]],
+    hint: "Press X to lick the snot knob with your tongue and zip over! Jump into walls to stick to them.",
     map: [
       "########################################",
       "#......................................#",
@@ -22,9 +21,9 @@ const LEVELS = [
       "#.....................======...........#",
       "#......................................#",
       "#............................#.........#",
+      "#.............*..............#.........#",
       "#............................#.........#",
-      "#............................#.........#",
-      "#...........=====............#.....#####",
+      "#............................#.....#####",
       "#..S.........................#.....#..E#",
       "#.......................^^^..#.....#...#",
       "#....#####...........#########.....#...#",

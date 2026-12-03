@@ -37,6 +37,7 @@ const held = {
   up: () => keys.ArrowUp || keys.KeyW,
   down: () => keys.ArrowDown || keys.KeyS,
 };
+const tonguePressed = () => pressed.KeyX || pressed.KeyC || pressed.ShiftLeft || pressed.ShiftRight;
 const jumpPressed = () => pressed.Space || pressed.ArrowUp || pressed.KeyW || pressed.KeyZ;
 
 // ---- squelchy sounds ----------------------------------------------------
@@ -91,6 +92,8 @@ const Sound = {
   land(v) { this.squelch(Math.min(0.35, v / 2500), 0.12, 500); },
   stick() { this.squelch(0.3, 0.1, 1400); this.tone(300, 120, 0.08, "triangle", 0.08); },
   slip() { this.tone(400, 120, 0.35, "triangle", 0.08); },
+  lick() { this.tone(500, 1400, 0.08, "triangle", 0.07); this.squelch(0.12, 0.05, 2200); },
+  grab() { if (!this.ac || this.muted) return; this.squelch(0.28, 0.08, 1700); this.bloop(0.02, 380, 0.14, 0.07); },
   // --- wet building blocks, scheduled `at` seconds from now ---
   // a bubble popping: a quick sine that slides UP (that's what makes it sound wet)
   bloop(at, f, vol = 0.12, dur = 0.06) {
@@ -170,6 +173,7 @@ const Sound = {
 
 // ---- the level ----------------------------------------------------------
 let level, cols, rows, exitBox, startX, startY, stains, bgCanvas;
+let knobs = []; // snot knobs: things your tongue can grab
 let movers = [], levelTime = 0; // moving spiky balls, and the clock that moves them
 let checkpoint = null; // the last safe spot you stood on; you come back there after a splat
 
@@ -178,7 +182,7 @@ function loadLevel(i) {
   rows = L.map.length;
   cols = Math.max(...L.map.map((r) => r.length));
   level = L.map.map((r) => r.padEnd(cols, ".").split(""));
-  stains = [];
+  stains = []; knobs = [];
   if (typeof popups !== "undefined") popups.length = 0;
   if (typeof hangers !== "undefined") hangers.length = 0;
   for (let r = 0; r < rows; r++) {
@@ -186,6 +190,7 @@ function loadLevel(i) {
       const ch = level[r][c];
       if (ch === "S") { startX = c * T + (T - SIZE) / 2; startY = r * T + (T - SIZE); level[r][c] = "."; }
       if (ch === "E") { exitBox = { x: c * T, y: r * T, w: T, h: T }; level[r][c] = "."; }
+      if (ch === "*") knobs.push({ x: c * T + T / 2, y: r * T + T / 2 }); // a snot knob you can lick
     }
   }
   bgCanvas = makeBackground(cols * T, rows * T, i);
@@ -221,7 +226,7 @@ function spawn() {
     x: checkpoint ? checkpoint.x : startX, y: checkpoint ? checkpoint.y : startY, vx: 0, vy: 0,
     onGround: false, stuck: null, // null | "left" | "right" | "ceil"
     grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
-    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0,
+    sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null,
   });
 }
 
@@ -282,6 +287,78 @@ function stick(side) {
   if (side === "ceil") { s.sx = 1.35; s.sy = 0.65; } else { s.sx = 0.6; s.sy = 1.35; }
 }
 
+// ---- the tongue ---------------------------------------------------------
+// X / C / Shift: lick the nearest snot knob in reach, then get yanked to it
+const TONGUE_RANGE = 250, TONGUE_SPEED = 1700, PULL_SPEED = 620;
+function mouthOf(s) { return { x: s.x + SIZE / 2, y: s.y + SIZE / 2 + 5 }; }
+function canSee(x0, y0, x1, y1) { // no wall in the way?
+  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 8);
+  for (let i = 1; i < n; i++) if (solidAt(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n)) return false;
+  return true;
+}
+function knobInReach(s) {
+  const m = mouthOf(s);
+  let best = null, bestScore = Infinity;
+  for (const k of knobs) {
+    const d = Math.hypot(k.x - m.x, k.y - m.y);
+    if (d > TONGUE_RANGE || !canSee(m.x, m.y, k.x, k.y)) continue;
+    const score = d + ((k.x - m.x) * s.face < -10 ? 120 : 0); // rather the one you're facing
+    if (score < bestScore) { bestScore = score; best = k; }
+  }
+  return best;
+}
+function lick() {
+  const s = slime;
+  if (s.tongue) return;
+  const k = knobInReach(s);
+  if (k) s.tongue = { k, len: 0, phase: "shoot" };
+  else s.tongue = { k: null, len: 0, phase: "miss", dx: s.face * 0.8, dy: -0.6 }; // nothing to lick: blep
+  Sound.lick();
+}
+function updateTongue(dt) {
+  const s = slime, tg = s.tongue;
+  if (tg.phase === "miss") {
+    tg.len += (tg.back ? -1 : 1) * TONGUE_SPEED * 0.6 * dt;
+    if (tg.len > 60) tg.back = true;
+    if (tg.len <= 0) s.tongue = null;
+  } else if (tg.phase === "shoot") {
+    const m = mouthOf(s), d = Math.hypot(tg.k.x - m.x, tg.k.y - m.y);
+    tg.len += TONGUE_SPEED * dt;
+    if (tg.len >= d) { // got it! here we go
+      tg.phase = "pull";
+      if (s.stuck) unstick(false);
+      s.onGround = false;
+      Sound.grab();
+      splat(tg.k.x, tg.k.y, 5, 120, 1, 3);
+    }
+  }
+}
+// being yanked along the tongue; let go right at the knob and keep flying
+function tonguePull(dt) {
+  const s = slime, k = s.tongue.k, m = mouthOf(s);
+  const dx = k.x - m.x, dy = k.y - m.y, d = Math.hypot(dx, dy);
+  s.vx = (dx / d) * PULL_SPEED; s.vy = (dy / d) * PULL_SPEED;
+  s.sx = 0.75; s.sy = 1.25;
+  if (Math.abs(dx) > 1) s.face = Math.sign(dx);
+  const hit = moveSlime(dt);
+  if (d < 18 || hit.x || hit.y) {
+    s.tongue = null;
+    s.vy -= 160; // a little fling upward as you let go
+    s.wallJumping = true; // full flight, no short hop
+    s.detachTimer = 0;
+  }
+}
+function tongueTip(s) {
+  if (s.ghost) return s.tip || null;
+  const tg = s.tongue;
+  if (!tg) return null;
+  const m = mouthOf(s);
+  if (tg.phase === "miss") return { x: m.x + tg.dx * tg.len, y: m.y + tg.dy * tg.len };
+  if (tg.phase === "pull") return { x: tg.k.x, y: tg.k.y };
+  const dx = tg.k.x - m.x, dy = tg.k.y - m.y, d = Math.hypot(dx, dy) || 1, l = Math.min(tg.len, d);
+  return { x: m.x + dx / d * l, y: m.y + dy / d * l };
+}
+
 // leap off a wall, up and away from it (side: -1 = wall on the left, 1 = on the right)
 function wallJump(side) {
   const s = slime;
@@ -311,7 +388,10 @@ function updateSlime(dt) {
   const dir = (held.right() ? 1 : 0) - (held.left() ? 1 : 0);
   if (dir) s.face = dir;
 
-  if (s.stuck) {
+  if (tonguePressed()) lick();
+  if (s.tongue) updateTongue(dt);
+  if (s.tongue && s.tongue.phase === "pull") tonguePull(dt);
+  else if (s.stuck) {
     s.grip -= dt / GRIP_TIME;
     const wall = s.stuck !== "ceil";
     const side = s.stuck === "left" ? -1 : 1;
@@ -487,7 +567,7 @@ function die() {
   const s = slime;
   if (s.dead) return;
   recordFrame(0, true); endAttempt(true);
-  s.dead = true; s.deadTimer = 1.5; s.stuck = null;
+  s.dead = true; s.deadTimer = 1.5; s.stuck = null; s.tongue = null;
   game.deaths++;
   Sound.die();
   const cx = s.x + SIZE / 2, cy = s.y + SIZE / 2;
@@ -646,6 +726,20 @@ function drawTiles(camX, camY) {
           ctx.fillStyle = "#d8d8c8";
         }
       }
+    } else if (ch === "*") { // a snot knob: lick it to get yanked over
+      const kx = x + T / 2, ky = y + T / 2, wob = Math.sin(game.time * 3 + c) * 1.5;
+      const reach = !slime.dead && game.state === "playing" && knobInReach(slime) && Math.hypot(kx - mouthOf(slime).x, ky - mouthOf(slime).y) <= TONGUE_RANGE;
+      if (reach) { // glows when your tongue can reach it
+        ctx.strokeStyle = `rgba(255, 140, 170, ${0.5 + 0.3 * Math.sin(game.time * 8)})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(kx, ky, 15, 0, 7); ctx.stroke();
+      }
+      ctx.fillStyle = "#b5c83a"; ctx.strokeStyle = "#3d4a10"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(kx, ky + wob * 0.3, 9 + wob * 0.3, 8 - wob * 0.3, 0, 0, 7); ctx.fill(); ctx.stroke();
+      // a drip hanging off it
+      ctx.fillStyle = "#b5c83a";
+      ctx.beginPath(); ctx.ellipse(kx + 2, ky + 10 + wob, 2.5, 4 + wob, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,230,0.6)";
+      ctx.beginPath(); ctx.ellipse(kx - 3, ky - 3, 3, 1.8, -0.5, 0, 7); ctx.fill();
     } else if (ch === "=") { // a rickety jump-through plank
       ctx.fillStyle = "#a0773c"; wobblyRect(x, y, T, 11, seed, 1.5); ctx.fill();
       ctx.strokeStyle = "#3b2f1e"; ctx.lineWidth = 2.5; wobblyRect(x, y, T, 11, seed, 1.5); ctx.stroke();
@@ -733,6 +827,19 @@ function drawExit(t) {
 
 function drawSlime(t, s = slime) {
   if (s.dead) return;
+  // the tongue: long, pink and wet
+  const tip = tongueTip(s);
+  if (tip) {
+    const m = mouthOf(s), mx = (m.x + tip.x) / 2, my2 = (m.y + tip.y) / 2 + 6 + Math.sin(t * 30) * 2;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#7a1d33"; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke();
+    ctx.strokeStyle = "#e8607e"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo(mx, my2, tip.x, tip.y); ctx.stroke();
+    ctx.lineCap = "butt";
+    ctx.fillStyle = "#e8607e"; ctx.strokeStyle = "#7a1d33"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, 5.5, 0, 7); ctx.fill(); ctx.stroke();
+  }
   const cx = s.x + SIZE / 2;
   // stick to the surface you're on: squash toward it
   let ax = cx, ay = s.y + SIZE; // anchor point that stays put when squashing
@@ -864,7 +971,8 @@ function recordFrame(dt, force) {
     recClock -= 1 / REC_HZ;
     const s = slime;
     if (!curAttempt.length) curAttempt.t0 = levelTime - recClock; // when this try started (for the spiky balls in the replay)
-    curAttempt.push([s.x, s.y, s.sx, s.sy, STUCK_CODES.indexOf(s.stuck), s.face, s.vx, s.vy]);
+    const tip = tongueTip(s);
+    curAttempt.push([s.x, s.y, s.sx, s.sy, STUCK_CODES.indexOf(s.stuck), s.face, s.vx, s.vy, tip ? tip.x : -1, tip ? tip.y : -1]);
   }
 }
 function endAttempt(died) {
@@ -880,7 +988,7 @@ function ghostAt(a, t) {
   const f = a.frames, k = Math.min(f.length - 1, t * REC_HZ), i = Math.floor(k), j = Math.min(f.length - 1, i + 1), u = k - i;
   const A = f[i], B = f[j];
   return { x: A[0] + (B[0] - A[0]) * u, y: A[1] + (B[1] - A[1]) * u, sx: A[2], sy: A[3], stuck: STUCK_CODES[A[4]],
-    face: A[5], vx: A[6], vy: A[7], grip: 1, dead: false, ghost: true };
+    face: A[5], vx: A[6], vy: A[7], grip: 1, dead: false, ghost: true, tip: A[8] >= 0 ? { x: A[8], y: A[9] } : null };
 }
 function updateReplay(dt) {
   const r = replay;
@@ -1050,7 +1158,7 @@ function drawTitle(t) {
   drawSlime(t);
   ctx.restore();
   uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
-  uglyText("↑ ↓ / ← → crawl while stuck     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
+  uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
   if (Math.floor(t * 2) % 2) uglyText("press SPACE to start oozing", W / 2, 510, 26, "#fffbe0", "center", 0.02);
   uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
