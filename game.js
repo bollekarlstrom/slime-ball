@@ -179,6 +179,8 @@ const Sound = {
       try { this.ac.close(); } catch (e) {}
       this.ac = null; this.sfx = null; this.clock0 = null; this.restarts = (this.restarts || 0) + 1;
     }
+    // iPhones: play even when the silent switch is on (like a video does, not like a ringtone)
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
     if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
     if (!this.sfx) {
       // all sound effects go through a volume knob and a limiter (so loud splats don't crackle)
@@ -188,10 +190,12 @@ const Sound = {
       this.sfx.connect(limiter).connect(this.ac.destination);
     }
     if (this.ac.state !== "running") {
-      this.ac.resume().then(() => {
-        // a silent blip helps Safari actually start, then a little "bloop" says sound is on
-        const b = this.ac.createBufferSource(); b.buffer = this.ac.createBuffer(1, 1, 22050); b.connect(this.ac.destination); b.start();
-        if (!this.greeted) { this.greeted = true; this.bloop(0, 300, 0.15, 0.08); }
+      // iPhones only allow sound if it starts right inside the tap, so play a silent blip now (not later)
+      try { const b = this.ac.createBufferSource(); b.buffer = this.ac.createBuffer(1, 1, 22050); b.connect(this.ac.destination); b.start(0); } catch (e) {}
+      const ac = this.ac;
+      ac.resume().then(() => {
+        // a little "bloop" says sound is on
+        if (ac === this.ac && !this.greeted) { this.greeted = true; this.bloop(0, 300, 0.15, 0.08); }
       }).catch(() => {});
     }
   },
