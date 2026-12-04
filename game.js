@@ -69,6 +69,100 @@ const held = {
   up: () => keys.ArrowUp || keys.KeyW,
   down: () => keys.ArrowDown || keys.KeyS,
 };
+
+// ---- touch controls (phones and tablets) ---------------------------------
+// a move pad on the left, JUMP and LICK on the right, a pause button at the top.
+// fingers on the buttons press the same keys as the keyboard does.
+const touch = { on: matchMedia("(pointer: coarse)").matches, points: new Map(), held: {} };
+const PAD = { x: 140, y: 420, r: 110 };
+const TBTN = [
+  { code: "Space", x: 868, y: 440, r: 60, label: "JUMP" },
+  { code: "KeyX",  x: 742, y: 482, r: 46, label: "LICK" },
+];
+const PAUSE_BTN = { x: W / 2, y: 28, r: 22 };
+function toCanvas(t) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (t.clientX - r.left) * W / r.width, y: (t.clientY - r.top) * H / r.height };
+}
+// which keys the fingers are holding right now (a finger can slide between buttons)
+function touchHeld() {
+  const held = {};
+  for (const p of touch.points.values()) {
+    const dx = p.x - PAD.x, dy = p.y - PAD.y;
+    if (Math.hypot(dx, dy) < PAD.r * 1.4) {
+      if (dx < -22) held.ArrowLeft = true;
+      if (dx > 22) held.ArrowRight = true;
+      if (dy < -40) held.ArrowUp = true;
+      if (dy > 40) held.ArrowDown = true;
+    }
+    for (const b of TBTN) if (Math.hypot(p.x - b.x, p.y - b.y) < b.r * 1.35) held[b.code] = true;
+  }
+  return held;
+}
+function syncTouchKeys() { // called every frame
+  const now = game.state === "playing" ? touchHeld() : {};
+  for (const code in now) { if (!touch.held[code]) pressed[code] = true; keys[code] = true; }
+  for (const code in touch.held) if (!now[code]) keys[code] = false;
+  touch.held = now;
+}
+// a finger just touched down: the menus, and the pause button
+function onTap(p) {
+  const st = game.state;
+  if (st === "title") { if (p.y > 470) { game.menu = p.x < W / 2 ? 0 : 1; pressed.Enter = true; } }
+  else if (st === "playing") { if (Math.hypot(p.x - PAUSE_BTN.x, p.y - PAUSE_BTN.y) < PAUSE_BTN.r * 1.8) pressed.Escape = true; }
+  else if (st === "paused") {
+    const i = PAUSE_MENU.findIndex((_, k) => Math.abs(p.y - (250 + k * 52)) < 26 && Math.abs(p.x - W / 2) < 220);
+    if (i >= 0) { game.pauseChoice = i; pressed.Enter = true; } else pressed.Escape = true;
+  }
+  else if (st === "pick") {
+    const n = game.choices.length, cw = 250, gap = 30, x0 = W / 2 - (n * cw + (n - 1) * gap) / 2;
+    const i = Math.floor((p.x - x0) / (cw + gap));
+    if (i >= 0 && i < n && p.x - x0 - i * (cw + gap) <= cw && p.y > 170 && p.y < 430) { game.choice = i; pressed.Enter = true; }
+  }
+  else if (st !== "click") pressed.Enter = true; // done, replay, game over, the end: tap to go on
+}
+function onTouch(e) {
+  e.preventDefault();
+  touch.on = true;
+  if (e.type === "touchstart") { Sound.unlock(); game.clicked = true; }
+  for (const t of e.changedTouches) {
+    if (e.type === "touchend" || e.type === "touchcancel") touch.points.delete(t.identifier);
+    else {
+      const p = toCanvas(t);
+      touch.points.set(t.identifier, p);
+      if (e.type === "touchstart") onTap(p);
+    }
+  }
+}
+for (const ev of ["touchstart", "touchmove", "touchend", "touchcancel"]) canvas.addEventListener(ev, onTouch, { passive: false });
+
+function drawTouchControls() {
+  const dark = "#1e160a";
+  ctx.save();
+  // the move pad
+  ctx.globalAlpha = 0.28; ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(PAD.x, PAD.y, PAD.r, 0, 7); ctx.fill();
+  for (const [code, dx, dy] of [["ArrowLeft", -1, 0], ["ArrowRight", 1, 0], ["ArrowUp", 0, -1], ["ArrowDown", 0, 1]]) {
+    const on = touch.held[code], x = PAD.x + dx * 66, y = PAD.y + dy * 66, a = Math.atan2(dy, dx);
+    ctx.globalAlpha = on ? 0.95 : 0.55; ctx.fillStyle = on ? "#9be03a" : "#fffbe0"; ctx.strokeStyle = dark; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * 24, y + Math.sin(a) * 24);
+    ctx.lineTo(x + Math.cos(a + 2.3) * 22, y + Math.sin(a + 2.3) * 22);
+    ctx.lineTo(x + Math.cos(a - 2.3) * 22, y + Math.sin(a - 2.3) * 22);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // JUMP and LICK
+  for (const b of TBTN) {
+    const on = touch.held[b.code];
+    ctx.globalAlpha = on ? 0.85 : 0.45; ctx.fillStyle = on ? "#9be03a" : "#6f9a2a"; ctx.strokeStyle = dark; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(b.x, b.y + (on ? 3 : 0), b.r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = on ? 1 : 0.8;
+    uglyText(b.label, b.x, b.y + 8 + (on ? 3 : 0), b.r > 50 ? 24 : 19, "#fffbe0", "center", -0.03);
+  }
+  // pause: two little bars
+  ctx.globalAlpha = 0.55; ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(PAUSE_BTN.x, PAUSE_BTN.y, PAUSE_BTN.r, 0, 7); ctx.fill();
+  ctx.globalAlpha = 0.9; ctx.fillStyle = "#fffbe0"; ctx.fillRect(PAUSE_BTN.x - 8, PAUSE_BTN.y - 9, 5, 18); ctx.fillRect(PAUSE_BTN.x + 3, PAUSE_BTN.y - 9, 5, 18);
+  ctx.restore();
+}
 const tonguePressed = () => pressed.KeyX || pressed.KeyC || pressed.ShiftLeft || pressed.ShiftRight;
 const jumpPressed = () => pressed.Space || pressed.ArrowUp || pressed.KeyW || pressed.KeyZ;
 
@@ -1641,6 +1735,10 @@ function drawPopups() {
 }
 
 function uglyText(str, x, y, size, color = "#f4e04a", align = "center", tilt = 0) {
+  if (touch.on) str = str // on phones you tap instead of pressing keys
+    .replace("↑ ↓ to choose, SPACE to pick, ESC to keep playing", "tap one, or tap outside to keep playing")
+    .replace("← → to choose, SPACE to take it", "tap a card to take it")
+    .replace("press SPACE to ", "tap to ").replace("press SPACE", "tap to go on").replace("SPACE to skip", "tap to skip");
   ctx.save();
   ctx.translate(x, y); ctx.rotate(tilt);
   ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = align;
@@ -1849,6 +1947,7 @@ const game = {
 
 let camX = 0, camY = 0;
 function update(dt) {
+  if (touch.on) syncTouchKeys();
   game.time += dt; game.stateTime += dt;
   boil = Math.floor(game.time * 7) % 3;
   game.shake = Math.max(0, game.shake - dt);
@@ -2038,6 +2137,7 @@ function draw() {
     drawResult(320);
     if (Math.floor(t * 2) % 2) uglyText("press SPACE to slither on", W / 2, 420, 24, "#fffbe0", "center", 0.03);
   }
+  if (touch.on && game.state === "playing") drawTouchControls();
   if (game.state === "paused") {
     ctx.fillStyle = "rgba(25, 20, 8, 0.72)"; ctx.fillRect(0, 0, W, H);
     uglyText("PAUSED", W / 2, 170, 64, "#8fd13a", "center", -0.05 + Math.sin(t * 2) * 0.02);
@@ -2087,7 +2187,7 @@ function drawClickToPlay(t) {
   ctx.save(); ctx.translate(W / 2, 330); ctx.scale(pop, pop);
   ctx.fillStyle = "#3d4a1e"; ctx.strokeStyle = "#2a1a08"; ctx.lineWidth = 5;
   wobblyRect(-190, -48, 380, 90, 11, 5); ctx.fill(); ctx.stroke();
-  uglyText("CLICK TO PLAY", 0, 14, 44, "#f4e04a", "center", -0.02);
+  uglyText(touch.on ? "TAP TO PLAY" : "CLICK TO PLAY", 0, 14, 44, "#f4e04a", "center", -0.02);
   ctx.restore();
   uglyText("(it turns the sound on too)", W / 2, 420, 18, "#fffbe0", "center", 0.02);
 }
@@ -2106,8 +2206,13 @@ function drawTitle(t) {
   ctx.save(); ctx.translate(W / 2, 360); ctx.scale(2.2, 2.2); ctx.translate(-W / 2, -360);
   drawSlime(t);
   ctx.restore();
-  uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
-  uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute     ESC / P = pause", W / 2, 458, 16, "#f4e04a");
+  if (touch.on) {
+    uglyText("left pad: move (and crawl when stuck)     JUMP: jump     LICK: tongue", W / 2, 430, 18, "#f4e04a");
+    uglyText("jump into walls & ceilings to stick", W / 2, 458, 16, "#f4e04a");
+  } else {
+    uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
+    uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute     ESC / P = pause", W / 2, 458, 16, "#f4e04a");
+  }
   // pick a mode with ↑ ↓, start with SPACE
   const opts = ["STORY MODE", "RUN MODE"];
   opts.forEach((o, i) => {
@@ -2115,7 +2220,7 @@ function drawTitle(t) {
     uglyText((on ? "▶ " : "") + o, ox, 505, on ? 30 : 22, on ? "#9be03a" : "rgba(255,251,224,0.6)", "center", on ? -0.03 : 0);
   });
   uglyText(game.menu === 0 ? "the 7 levels" : `random floors, 3 lives${game.best ? "  -  best: depth " + game.best : ""}`, W / 2, 532, 15, "#fffbe0", "center", 0);
-  if (Math.floor(t * 2) % 2) uglyText("← → to pick, SPACE to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
+  if (Math.floor(t * 2) % 2) uglyText(touch.on ? "tap STORY MODE or RUN MODE to start oozing" : "← → to pick, SPACE to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
   uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
 

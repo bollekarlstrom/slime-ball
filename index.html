@@ -2,20 +2,32 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- phones: no zooming, no scrolling, fill the screen -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>SLIME BALL</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #2b2416; }
-    body { display: flex; align-items: center; justify-content: center; }
+    html, body { margin: 0; height: 100%; background: #2b2416; overflow: hidden; overscroll-behavior: none; }
+    body { display: flex; align-items: center; justify-content: center; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     canvas {
       width: min(100vw, 177.78vh); height: auto; aspect-ratio: 16 / 9;
       image-rendering: pixelated; border: 6px dashed #8b7a2b; box-sizing: border-box;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
     }
+    /* phones held upright: ask to turn sideways */
+    #rotate {
+      display: none; position: fixed; inset: 0; background: #2b2416; color: #8fd13a;
+      font: bold 30px "Comic Sans MS", "Chalkboard SE", cursive; text-align: center;
+      align-items: center; justify-content: center; flex-direction: column; padding: 24px;
+    }
+    #rotate small { color: #fffbe0; font-size: 18px; margin-top: 12px; }
+    @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
   </style>
 </head>
 <body>
   <canvas id="game" width="960" height="540"></canvas>
-  <script src="levels.js?v=50"></script>
-  <script src="rooms.js?v=50"></script>
-  <script src="game.js?v=50"></script>
+  <div id="rotate">turn your phone sideways ↻<small>SLIME BALL needs room to ooze</small></div>
+  <script src="levels.js?v=51"></script>
+  <script src="rooms.js?v=51"></script>
+  <script src="game.js?v=51"></script>
 </body>
 </html>
