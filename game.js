@@ -160,6 +160,7 @@ const Sound = {
   },
   // gurgly noise: a narrow filter sweeps through noise and wobbles fast, like goo sloshing
   slosh(at, dur, f0, f1, vol, wobble = 22) {
+    if (!this.ac || this.muted) return;
     const ac = this.ac, t = ac.currentTime + at, n = Math.floor(ac.sampleRate * dur);
     const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
@@ -179,6 +180,7 @@ const Sound = {
   },
   // a low wobbly "glorp" that sinks down
   glorp(at, f0, f1, dur, vol) {
+    if (!this.ac || this.muted) return;
     const ac = this.ac, t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
     const lfo = ac.createOscillator(), lg = ac.createGain();
     o.type = "sine";
@@ -253,6 +255,29 @@ const Sound = {
     for (let i = 0; i < 4; i++) this.tone(520 - i * 45, 380 - i * 40, 0.1, "square", 0.05, at + i * 0.13);
   },
   yawn() { this.tone(240, 360, 0.35, "triangle", 0.08); this.tone(360, 140, 0.8, "triangle", 0.08, 0.35); },
+  // a buzzy, wobbly voice (for BLEH!)
+  growl(at, f0, f1, dur, vol, wobble = 20, cutoff = 1400) {
+    if (!this.ac || this.muted) return;
+    const ac = this.ac, t = ac.currentTime + at;
+    const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+    o.type = "sawtooth"; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f1, t + dur);
+    lfo.frequency.value = wobble; lg.gain.value = f1 * 0.12; lfo.connect(lg).connect(o.frequency);
+    f.type = "lowpass"; f.Q.value = 6; f.frequency.value = cutoff;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.03); g.gain.setValueAtTime(vol, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(this.sfx);
+    o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
+  },
+  // --- the gross things he does while you wait ---
+  dig() { if (!this.ac || this.muted) return; this.squelch(0.14, 0.07, 900 + Math.random() * 500); this.bloop(0.03, 150 + Math.random() * 70, 0.07, 0.04); },
+  flick() { if (!this.ac || this.muted) return; this.bloop(0, 900, 0.12, 0.04); this.tone(1300, 400, 0.12, "triangle", 0.05); },
+  gulp() { if (!this.ac || this.muted) return; this.glorp(0, 240, 70, 0.35, 0.32); this.bloop(0.06, 120, 0.15, 0.08); },
+  mmm() { this.tone(190, 175, 0.35, "triangle", 0.09); this.tone(230, 205, 0.45, "triangle", 0.09, 0.35); },
+  slurp(vol = 0.28) { if (!this.ac || this.muted) return; this.slosh(0, 0.22, 300, 1600, vol, 30); this.bloop(0.13, 300 + Math.random() * 200, 0.1, 0.05); },
+  screenLick() { if (!this.ac || this.muted) return; this.squelch(0.32, 0.28, 2600); this.slosh(0, 0.5, 2200, 380, 0.38, 16); this.bloop(0.32, 620, 0.09, 0.05); },
+  bleh() { this.growl(0, 260, 170, 0.5, 0.16, 18); this.slosh(0.05, 0.3, 900, 300, 0.12, 30); },
+  // the bored spiky balls
+  whistle() { [[1180, 0], [1480, 0.2], [990, 0.42]].forEach(([f, at]) => this.tone(f, f * 1.02, 0.18, "sine", 0.045, at)); },
+  ballYawn() { this.tone(260, 420, 0.3, "triangle", 0.05); this.tone(420, 150, 0.6, "triangle", 0.06, 0.3); },
   snore() { if (!this.ac || this.muted) return; this.glorp(0, 80, 60, 0.7, 0.1); },
   pop() { if (!this.ac || this.muted) return; this.bloop(0, 700, 0.14, 0.05); },
   win() { [0, 120, 240, 420].forEach((d, i) => setTimeout(() => this.tone(260 * (i + 2) / 2, 260 * (i + 2) / 2 * 1.02, 0.3, "triangle", 0.12), d)); },
@@ -314,7 +339,7 @@ function spawn() {
     onGround: false, stuck: null, // null | "left" | "right" | "ceil"
     grip: 1, noRegrip: false, detachTimer: 0, dropTimer: 0, coyote: 0, jumpBuffer: 0,
     sx: 1, sy: 1, dead: false, deadTimer: 0, face: 1, blink: 0, tongue: null, invuln: 0, flinging: false,
-    idle: 0, dizzy: 0, mood: null,
+    idle: 0, dizzy: 0, mood: null, asleep: false, sleptAt: 0, bit: null, idleTip: null, screenLick: 0, nextBit: 2, lastBit: null,
   });
 }
 
@@ -443,6 +468,7 @@ function tonguePull(dt) {
 }
 function tongueTip(s) {
   if (s.ghost) return s.tip || null;
+  if (s.idleTip) return s.idleTip; // licking something while you wait
   const tg = s.tongue;
   if (!tg) return null;
   const m = mouthOf(s);
@@ -641,7 +667,10 @@ function updateSlime(dt) {
 }
 
 // ---- the slime's face: what it feels right now --------------------------
-const IDLE_PICK = 4, IDLE_YAWN = 7, IDLE_SLEEP = 8.8, BUBBLE = 2.6; // seconds of standing still
+// standing still with no keys pressed: after 2 seconds he does something gross, then another,
+// and after a while he falls asleep
+const IDLE_FIRST = 2, IDLE_GAP = 1.0, IDLE_SLEEP = 16, BUBBLE = 2.6;
+const BITS = { pick: 2.8, eat: 3.4, puddle: 3.2, screen: 3.6, wall: 2.9, burp: 2.1, yawn: 1.9 }; // how long each one takes
 function dangerNear(s) {
   const c0 = Math.floor((s.x - 34) / T), c1 = Math.floor((s.x + SIZE + 34) / T);
   const r0 = Math.floor((s.y - 30) / T), r1 = Math.floor((s.y + SIZE + 40) / T);
@@ -649,39 +678,140 @@ function dangerNear(s) {
   for (const m of movers) { const p = moverPos(m, levelTime); if (Math.hypot(p.x - s.x - SIZE / 2, p.y - s.y - SIZE / 2) < 95) return true; }
   return twist("goo") && game.gooY - (s.y + SIZE) < 70;
 }
+// a bit of goo on the floor next to him, that his tongue can reach
+function findPuddle(s) {
+  const cx = s.x + SIZE / 2, fy = s.y + SIZE;
+  let best = null;
+  for (const st of stains) {
+    const dx = Math.abs(st.x - cx);
+    if (dx > 28 && dx < 85 && Math.abs(st.y - fy) < 12 && st.r > 3 && canSee(cx, s.y + SIZE / 2, st.x, st.y - 3) && (!best || dx < Math.abs(best.x - cx))) best = st;
+  }
+  return best;
+}
+// a wall right next to him (where his tongue touches it), or null
+function wallNear(s) {
+  const y = s.y + SIZE / 2;
+  for (const side of [s.face, -s.face]) for (let d = 1; d <= 34; d += 3) {
+    const px = side > 0 ? s.x + SIZE + d : s.x - d;
+    if (solidAt(px, y)) { const c = Math.floor(px / T); return { side, x: side > 0 ? c * T : (c + 1) * T, y }; }
+  }
+  return null;
+}
+function startBit(s) {
+  const puddle = findPuddle(s), wall = wallNear(s);
+  const can = Object.keys(BITS).filter((id) => id !== s.lastBit && (id !== "puddle" || puddle) && (id !== "wall" || wall));
+  const id = pick(can);
+  s.lastBit = id;
+  s.bit = { id, p: 0, dur: BITS[id], puddle, wall };
+  if (id === "puddle") s.face = Math.sign(puddle.x - s.x - SIZE / 2) || s.face;
+  if (id === "wall") s.face = wall.side;
+}
+function stopBit(s) { s.bit = null; s.idleTip = null; s.screenLick = 0; }
+// things that happen part way through a bit (sounds, comic words, goo)
+function bitEvents(s, b, at) {
+  const cx = s.x + SIZE / 2, top = s.y - 14;
+  if (b.id === "pick" || b.id === "eat") {
+    if ([0.3, 0.8, 1.3, 1.8].includes(at) && (b.id === "pick" || at < 1.6)) Sound.dig();
+    if (b.id === "pick" && at === 2.5) {
+      Sound.flick(); comic(cx + s.face * 20, top, ["FLICK!", "PTOO!"], false, true);
+      goo.push({ x: cx + s.face * 6, y: s.y + 6, px: cx, py: s.y + 6, vx: s.face * 240, vy: -220, r: 2.5, life: 2 });
+    }
+    if (b.id === "eat" && at === 1.6) Sound.pop();
+    if (b.id === "eat" && at === 2.5) { Sound.gulp(); comic(cx, top, ["GULP!", "*GULP*"], false, true); }
+    if (b.id === "eat" && at === 2.9) { Sound.mmm(); comic(cx + 14, top - 10, ["MMM!", "YUM!", "TASTY!"], false, true); }
+  }
+  if (b.id === "puddle") {
+    if ([0.5, 0.9, 1.3, 1.7].includes(at)) { Sound.slurp(); b.puddle.r *= 0.72; }
+    if (at === 2.0) { b.puddle.r = 0; comic(cx, top, ["SLURP!", "SLORP!"], false, true); }
+    if (at === 2.4) {
+      Sound.burp(0, 0.24); comic(cx + 10, top - 10, ["BURP!", "BUUURP!"], false, true);
+      for (let i = 0; i < 4; i++) puffs.push({ x: cx + s.face * 8, y: s.y + 16, vx: s.face * (30 + Math.random() * 40), vy: -20 - Math.random() * 30, r: 3 + Math.random() * 3, life: 1 });
+    }
+  }
+  if (b.id === "screen") {
+    if (at === 0.6 || at === 1.3) {
+      Sound.screenLick();
+      if (at === 0.6) comic(cx, top - 6, ["SHLLLRP!", "SLUUURP!"], false, true);
+      // a big wet smear left on the "glass"
+      const sx = cx - camX, sy = s.y + SIZE / 2 - camY;
+      for (let i = 0; i < 3; i++) screenGoo.push({ x: sx + (Math.random() - 0.5) * 70, y: sy - 50 + Math.random() * 50, r: 26 + Math.random() * 26, slide: 6 + Math.random() * 10, drip: 0, life: 4 + Math.random(), seed: Math.random() * 100 });
+    }
+    if (at === 2.3) comic(cx, top, ["HEHE!", "*smooch*"], false, true);
+  }
+  if (b.id === "wall") {
+    if (at === 0.4 || at === 0.8) Sound.slurp(0.2);
+    if (at === 1.35) {
+      Sound.bleh(); comic(cx - s.face * 6, top, ["BLEH!", "BLEEEH!", "YUCK!"], false, true);
+      stains.push({ x: b.wall.x, y: b.wall.y + (Math.random() - 0.5) * 6, r: 5 });
+    }
+  }
+  if (b.id === "burp" && at === 0.65) {
+    Sound.burp(0, 0.32); comic(cx, top, ["BUUURP!", "BURRRP!"], true);
+    for (let i = 0; i < 7; i++) puffs.push({ x: cx + s.face * 6, y: s.y + 16, vx: s.face * (20 + Math.random() * 70), vy: -30 - Math.random() * 40, r: 4 + Math.random() * 4, life: 1.2 });
+  }
+  if (b.id === "yawn" && at === 0) { Sound.yawn(); comic(cx, top, ["YAAAWN", "*yawn*"], false, true); }
+}
+const BIT_TIMES = [0, 0.3, 0.4, 0.5, 0.6, 0.65, 0.8, 0.9, 1.3, 1.35, 1.6, 1.7, 1.8, 2.0, 2.3, 2.4, 2.5, 2.9];
 function updateMood(s, dt, dir) {
   s.dizzy = Math.max(0, (s.dizzy || 0) - dt);
-  // standing still with no keys pressed: first he picks his nose, then yawns, then falls asleep
   const anyKey = Object.values(keys).some(Boolean);
-  const idleNow = s.onGround && !anyKey && !dir && !s.tongue && !s.stuck && Math.abs(s.vx) < 5;
+  const scared = dangerNear(s);
+  const idleNow = s.onGround && !anyKey && !dir && !s.tongue && !s.stuck && Math.abs(s.vx) < 5 && !scared;
   const before = s.idle || 0;
   if (!idleNow) {
-    if (before > IDLE_SLEEP) comic(s.x + SIZE / 2, s.y - 14, ["HUH?!", "WHA?!", "I'M UP!"], false, true);
-    s.idle = 0;
+    if (s.asleep) comic(s.x + SIZE / 2, s.y - 14, ["HUH?!", "WHA?!", "I'M UP!"], false, true);
+    s.idle = 0; s.nextBit = IDLE_FIRST; s.asleep = false; stopBit(s);
   } else {
     s.idle = before + dt;
-    const cross = (at) => before < at && s.idle >= at;
-    if (cross(IDLE_PICK + 2.6)) { // flick the booger
-      Sound.bloop(0, 500, 0.1, 0.05);
-      goo.push({ x: s.x + SIZE / 2 + s.face * 6, y: s.y + 6, px: s.x + SIZE / 2, py: s.y + 6, vx: s.face * 220, vy: -200, r: 2.5, life: 2 });
-    }
-    if (cross(IDLE_YAWN)) { Sound.yawn(); comic(s.x + SIZE / 2, s.y - 14, ["YAAAWN", "*yawn*"], false, true); }
-    if (s.idle > IDLE_SLEEP) { // asleep: a snot bubble grows, then pops; a snore now and then
-      const a = (before - IDLE_SLEEP) % BUBBLE, b = (s.idle - IDLE_SLEEP) % BUBBLE;
-      if (before > IDLE_SLEEP && b < a) { Sound.pop(); splat(s.x + SIZE / 2 + s.face * 4, s.y + SIZE / 2, 4, 90, 1, 2); }
-      if (before > IDLE_SLEEP && a < BUBBLE * 0.3 && b >= BUBBLE * 0.3) Sound.snore();
+    if (s.idle > IDLE_SLEEP && !s.bit) { // (he finishes what he's doing first)
+      if (!s.asleep) { s.asleep = true; s.sleptAt = s.idle; }
+      // asleep: a snot bubble grows, then pops; a snore now and then
+      const a = Math.max(0, before - s.sleptAt) % BUBBLE, b = (s.idle - s.sleptAt) % BUBBLE;
+      if (before > s.sleptAt && b < a) { Sound.pop(); splat(s.x + SIZE / 2 + s.face * 4, s.y + SIZE / 2, 4, 90, 1, 2); }
+      if (before > s.sleptAt && a < BUBBLE * 0.3 && b >= BUBBLE * 0.3) Sound.snore();
+    } else if (!s.bit && s.idle >= (s.nextBit || IDLE_FIRST)) {
+      startBit(s);
+      bitEvents(s, s.bit, 0);
+    } else if (s.bit) {
+      const b = s.bit, p0 = b.p;
+      b.p += dt;
+      for (const at of BIT_TIMES) if (at > 0 && p0 < at && b.p >= at) bitEvents(s, b, at);
+      // where his tongue is for the licking bits
+      const m = mouthOf(s), reach = (k) => Math.max(0, Math.min(1, k));
+      s.idleTip = null;
+      if (b.id === "puddle" && b.p < 2.1) {
+        const out = reach(b.p / 0.35) * (b.p > 1.9 ? reach((2.1 - b.p) / 0.2) : 1), lap = Math.sin(b.p * 16) * 3;
+        s.idleTip = { x: m.x + (b.puddle.x - m.x) * out, y: m.y + (b.puddle.y - 2 + lap - m.y) * out };
+      }
+      if (b.id === "wall" && b.p < 1.3) {
+        const out = reach(b.p / 0.3) * (b.p > 1.1 ? reach((1.3 - b.p) / 0.2) : 1), lap = Math.sin(b.p * 14) * 5;
+        s.idleTip = { x: m.x + (b.wall.x - m.x) * out, y: m.y + (b.wall.y - 10 + lap * 1.6 - m.y) * out }; // dragging it up and down the wall
+      }
+      s.screenLick = b.id === "screen" ? Math.max(0, 1 - Math.abs(b.p - 0.75) / 0.3, 1 - Math.abs(b.p - 1.45) / 0.3) : 0;
+      if (b.id === "burp" && b.p < 0.65) { s.sx = 1 + b.p * 0.5; s.sy = 1 - b.p * 0.15; } // puffing up...
+      if (b.p >= b.dur) { stopBit(s); s.nextBit = s.idle + IDLE_GAP; }
     }
   }
   // the face, most important first
   const near = (b) => b && Math.hypot(b.x + b.w / 2 - s.x - SIZE / 2, b.y + b.h / 2 - s.y - SIZE / 2) < 110;
   s.mood = s.stuck && s.grip < 0.35 ? "panting"
     : s.dizzy > 0 ? "dizzy"
-    : dangerNear(s) ? "scared"
+    : scared ? "scared"
+    : s.asleep ? "asleep"
+    : s.bit ? s.bit.id
     : near(exitBox) ? "smug"
-    : s.idle > IDLE_SLEEP ? "asleep"
-    : s.idle > IDLE_YAWN ? "yawn"
-    : s.idle > IDLE_PICK ? "pick"
     : null;
+  updateBoredBalls(s);
+}
+// spiky balls near you get bored when you stand still: one whistles, the next one yawns
+function updateBoredBalls(s) {
+  if (s.idle < IDLE_FIRST || s.asleep) return;
+  let best = null, bd = 230;
+  movers.forEach((m, i) => { const p = moverPos(m, levelTime), d = Math.hypot(p.x - s.x - SIZE / 2, p.y - s.y - SIZE / 2); if (d < bd) { bd = d; best = m; best.i = i; } });
+  if (best && game.time - (best.boredAt || -9) > 3.2) {
+    best.boredAt = game.time;
+    if (best.i % 2) Sound.ballYawn(); else Sound.whistle();
+  }
 }
 
 // the part of a spike tile that hurts (forgiving: only the pointy tips)
@@ -1020,6 +1150,9 @@ function drawBallFace(m, p) {
   const dx = slime.x + SIZE / 2 - p.x, dy = slime.y + SIZE / 2 - p.y, close = !slime.dead && Math.hypot(dx, dy) < 120;
   const x = p.x, y = p.y + (laughing ? Math.sin(game.time * 40) * 1.5 : 0);
   const dark = "#2b1d10";
+  // bored: you've been standing still for a while and it's close by
+  const bored = !laughing && game.state === "playing" && slime.idle > IDLE_FIRST && !slime.asleep && Math.hypot(dx, dy) < 230;
+  if (bored) return drawBoredBall(m, x, y, dark);
   for (const side of [-1, 1]) {
     const ex = x + side * 5, ey = y - 3;
     if (laughing) { // eyes squeezed shut with laughter, and tears
@@ -1088,7 +1221,8 @@ function drawSlime(t, s = slime) {
   if (s.dead) return;
   // the tongue: long, green and slimy
   const tip = tongueTip(s);
-  if (tip) {
+  // the tongue goes behind him, except when he licks something while waiting (then it's in front)
+  const drawTongue = () => {
     const m = mouthOf(s), mx = (m.x + tip.x) / 2, my2 = (m.y + tip.y) / 2 + 6 + Math.sin(t * 30) * 2;
     // a crooked, wiggly tongue: points along a sagging curve, pushed sideways in a wobbly zigzag
     const len = Math.hypot(tip.x - m.x, tip.y - m.y) || 1, nx = -(tip.y - m.y) / len, ny = (tip.x - m.x) / len;
@@ -1111,7 +1245,8 @@ function drawSlime(t, s = slime) {
     ctx.beginPath(); ctx.arc(tip.x, tip.y, 6.5 + wob * 0.4, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "rgba(230, 255, 180, 0.7)";
     ctx.beginPath(); ctx.ellipse(tip.x - 2, tip.y - 2.5, 2.2, 1.3, -0.5, 0, 7); ctx.fill();
-  }
+  };
+  if (tip && !s.idleTip) drawTongue();
   const cx = s.x + SIZE / 2;
   // which upgrade look to wear: cards pass one in; in a run your slime wears this floor's upgrade
   const look = s.look !== undefined ? s.look : (s === slime && game.mode === "run" && game.state !== "title" ? game.activePerk : null);
@@ -1195,6 +1330,7 @@ function drawSlime(t, s = slime) {
   // the face: mismatched googly eyes and a mouth that show how he feels
   const mood = s === slime && game.state === "playing" ? s.mood : null;
   drawFace(t, s, cx, look, grip, mood);
+  if (tip && s.idleTip) drawTongue();
   const my = s.y + SIZE / 2 + 6 * s.sy;
   if (look === "tongue" && !tip && mood !== "yawn" && mood !== "panting") { // LONG TONGUE: it just hangs out of his mouth, all the time
     const wag = Math.sin(t * 6) * 3, tx = cx + 2 + s.face * 4, ty = my + 13;
@@ -1234,9 +1370,13 @@ function drawSlime(t, s = slime) {
   }
 }
 
-// the slime's face. mood: null | "scared" | "dizzy" | "panting" | "smug" | "pick" | "yawn" | "asleep"
+// the slime's face. mood: null | "scared" | "dizzy" | "panting" | "smug" | "asleep"
+// or one of the gross things he does while waiting: "pick" | "eat" | "puddle" | "screen" | "wall" | "burp" | "yawn"
 function drawFace(t, s, cx, look, grip, mood) {
   const ey = s.y + SIZE / 2 - 4 * s.sy, my = s.y + SIZE / 2 + 6 * s.sy;
+  const bp = s.bit && mood === s.bit.id ? s.bit.p : 0; // how far into the bit he is
+  const happyEyes = mood === "smug" || (mood === "eat" && bp > 2.5) || (mood === "puddle" && bp > 2.05) || (mood === "screen" && (s.screenLick > 0.2 || bp > 2.1)) || (mood === "burp" && bp > 0.75);
+  const squeezed = mood === "yawn" || (mood === "wall" && bp > 1.35);
   const dark = "#2f4a0c", body = look === "rubbery" ? "#f2709e" : "#8fd13a";
   let lookX = Math.max(-2.5, Math.min(2.5, s.vx / 80 + (s.stuck ? 0 : s.face))), lookY = Math.max(-2.5, Math.min(2.5, s.vy / 200));
   s.blink = (t % 3.7 < 0.12);
@@ -1248,13 +1388,13 @@ function drawFace(t, s, cx, look, grip, mood) {
     const ex = cx + dx * s.sx;
     let rad = rad0;
     if (mood === "asleep") { closedLine(ex, rad, false); continue; }
-    if (mood === "smug") { closedLine(ex, rad, true); continue; }
-    if (mood === "yawn") { // squeezed shut: > <
+    if (happyEyes) { closedLine(ex, rad, true); continue; }
+    if (squeezed) { // squeezed shut: > <
       ctx.strokeStyle = dark; ctx.lineWidth = 2; const k = dx < 0 ? 1 : -1;
       ctx.beginPath(); ctx.moveTo(ex - k * 3, ey - 3); ctx.lineTo(ex + k * 2, ey); ctx.lineTo(ex - k * 3, ey + 3); ctx.stroke();
       continue;
     }
-    if (mood === "scared") rad *= 1.3;
+    if (mood === "scared" || (mood === "burp" && bp < 0.75)) rad *= mood === "burp" ? 1.15 : 1.3;
     ctx.fillStyle = "#fffef0"; ctx.strokeStyle = dark; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(ex, ey, rad, 0, 7); ctx.fill(); ctx.stroke();
     if (mood === "dizzy") { // spinning spiral eyes
@@ -1265,7 +1405,11 @@ function drawFace(t, s, cx, look, grip, mood) {
     if (s.blink && mood !== "scared") { ctx.fillStyle = dark; ctx.fillRect(ex - rad, ey - 1, rad * 2, 2); continue; }
     let px = lookX * (rad / 5.5), py = lookY * (rad / 5.5), pr = rad * 0.45;
     if (mood === "scared") { pr = rad * 0.22; px += (Math.random() - 0.5) * 1.2; py += (Math.random() - 0.5) * 1.2; } // tiny trembling pupils
-    if (mood === "pick") { px = -Math.sign(dx) * rad * 0.4 + s.face * 0.5; py = rad * 0.3; } // cross-eyed, looking at the finger
+    if (mood === "pick" || mood === "eat") { px = -Math.sign(dx) * rad * 0.4 + s.face * 0.5; py = mood === "eat" && bp > 1.6 ? -rad * 0.1 : rad * 0.3; } // cross-eyed, looking at the finger (and the booger)
+    if (mood === "puddle") { px = s.face * rad * 0.4; py = rad * 0.45; } // looking down at the goo
+    if (mood === "wall") { px = s.face * rad * 0.5; py = 0; }
+    if (mood === "screen") { px = 0; py = 0; pr = rad * 0.55; } // looking right at YOU
+    if (mood === "burp") { px = 0; py = 0; pr = rad * 0.3; }
     if (mood === "panting") py = rad * 0.35;
     ctx.fillStyle = "#111";
     ctx.beginPath(); ctx.arc(ex + px, ey + py, pr, 0, 7); ctx.fill();
@@ -1288,11 +1432,29 @@ function drawFace(t, s, cx, look, grip, mood) {
     ctx.ellipse(cx, my + 1, 4, open, 0, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#e86a8a"; ctx.beginPath(); ctx.ellipse(cx + 1, my + 1 + open * 0.6, 2.6, 2, 0, 0, 7); ctx.fill();
   } else if (mood === "yawn") { // a huuuge yawn
-    const open = 3 + Math.min(1, (s.idle - IDLE_YAWN) * 2) * 4;
+    const open = 3 + Math.min(1, bp * 2) * 4 * Math.min(1, (BITS.yawn - bp) * 3);
     ctx.ellipse(cx, my + 1, 5, open, 0, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (mood === "eat" && bp > 2.15 && bp < 2.5) { // open wide...
+    ctx.ellipse(cx + s.face, my + 1, 4.5, 4.5, 0, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (mood === "eat" && bp >= 2.5) { // ...chew chew
+    const ch = Math.sin(bp * 22) * 1.5;
+    ctx.moveTo(cx - 5, my); ctx.quadraticCurveTo(cx + 1, my + 4 + ch, cx + 6, my - 1); ctx.stroke();
+  } else if ((mood === "puddle" && bp < 2.05) || (mood === "wall" && bp < 1.3) || (mood === "screen" && s.screenLick > 0)) { // tongue out
+    ctx.ellipse(cx + s.face * 1.5, my + 1, 3, 2.5, 0, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (mood === "wall") { // BLEH: mouth open, tongue hanging out, shaking his head
+    const shake = Math.sin(t * 40) * 1.2;
+    ctx.ellipse(cx + shake, my + 1, 4.5, 3, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = dark; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(cx + shake + 1, my + 6, 2.8, 4.5, 0.2, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (mood === "burp" && bp < 0.65) { // cheeks full of burp
+    ctx.moveTo(cx - 3, my + 1); ctx.lineTo(cx + 4, my + 1); ctx.stroke();
+    ctx.fillStyle = body; ctx.lineWidth = 1.5;
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + side * 8, my - 1, 2 + bp * 4, 0, 7); ctx.fill(); ctx.stroke(); }
+  } else if (mood === "burp" && bp < 1.05) { // BUUURP
+    ctx.ellipse(cx, my + 1, 5, 5, 0, 0, 7); ctx.fill(); ctx.stroke();
   } else if (mood === "asleep") { // a little "o", breathing
     ctx.arc(cx + 1, my + 1, 1.6 + Math.sin(t * 2) * 0.5, 0, 7); ctx.stroke();
-  } else if (mood === "smug") { // a big lopsided grin with one tooth
+  } else if (mood === "smug" || happyEyes || mood === "screen") { // a big lopsided grin with one tooth
     ctx.moveTo(cx - 7, my - 2); ctx.quadraticCurveTo(cx, my + 7, cx + 8, my - 4); ctx.quadraticCurveTo(cx + 1, my + 2, cx - 7, my - 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#fffef0"; ctx.fillRect(cx - 1, my - 0.5, 3, 3);
   } else if (s.stuck && grip < 0.35) {
@@ -1320,30 +1482,84 @@ function drawFace(t, s, cx, look, grip, mood) {
     }
     ctx.globalAlpha = 1;
   }
-  if (mood === "pick") { // a little slime finger digging between the eyes
-    const ph = s.idle - IDLE_PICK, dig = Math.sin(ph * 9) * 1.5, out = ph > 2.4 ? Math.min(1, (ph - 2.4) * 5) : 0;
-    const fx = cx + s.face * 1, fy = ey + 4 + dig - out * 4, bx = cx + s.face * 12, by = s.y + SIZE - 4;
+  const pulled = mood === "pick" ? 2.2 : 1.6; // when the booger comes out
+  const fingerGone = mood === "pick" ? bp > 2.7 : bp > 2.5;
+  if ((mood === "pick" || mood === "eat") && !fingerGone) { // a little slime finger digging between the eyes
+    const dig = bp < pulled ? Math.sin(bp * 9) * 1.5 : 0, out = bp > pulled ? Math.min(1, (bp - pulled) * 5) : 0;
+    let fx = cx + s.face * 1, fy = ey + 4 + dig - out * 4;
+    if (mood === "eat" && bp > pulled) { // hold it up and look at it... then into the mouth
+      const toMouth = Math.max(0, Math.min(1, (bp - 2.3) / 0.2));
+      fx = cx + s.face * (9 - toMouth * 8); fy = ey - 3 + toMouth * (my - ey + 3);
+    }
+    const bx = cx + s.face * 12, by = s.y + SIZE - 4;
     ctx.lineCap = "round";
     ctx.strokeStyle = dark; ctx.lineWidth = 5.5; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + s.face * 6, fy + 6, fx, fy); ctx.stroke();
     ctx.strokeStyle = body; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + s.face * 6, fy + 6, fx, fy); ctx.stroke();
     ctx.lineCap = "butt";
-    if (out > 0) { ctx.fillStyle = "#b6e04a"; ctx.strokeStyle = dark; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(fx, fy - 2, 2.2, 0, 7); ctx.fill(); ctx.stroke(); } // got one
+    if (out > 0 && !(mood === "pick" && bp > 2.5)) { ctx.fillStyle = "#b6e04a"; ctx.strokeStyle = dark; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(fx, fy - 2, 2.2, 0, 7); ctx.fill(); ctx.stroke(); } // got one
   }
   if (mood === "asleep") {
     // a snot bubble that grows... and pops
-    const ph = ((s.idle - IDLE_SLEEP) % BUBBLE) / BUBBLE, r = 2 + ph * ph * 10;
+    const ph = ((s.idle - (s.sleptAt || IDLE_SLEEP)) % BUBBLE) / BUBBLE, r = 2 + ph * ph * 10;
     const bx = cx + s.face * (3 + r * 0.7), by = ey + 4;
     ctx.fillStyle = "rgba(190, 240, 120, 0.45)"; ctx.strokeStyle = "rgba(60, 110, 10, 0.8)"; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.beginPath(); ctx.arc(bx - r * 0.35, by - r * 0.35, r * 0.22, 0, 7); ctx.fill();
     // Z z z floating up
     for (let k = 0; k < 3; k++) {
-      const ph2 = ((s.idle - IDLE_SLEEP) * 0.6 + k / 3) % 1;
+      const ph2 = ((s.idle - (s.sleptAt || IDLE_SLEEP)) * 0.6 + k / 3) % 1;
       ctx.globalAlpha = Math.min(1, (1 - ph2) * 2);
       uglyText("Z", cx - s.face * (8 + ph2 * 14), top - 4 - ph2 * 26, 9 + ph2 * 8, "#fffbe0", "center", -0.2);
     }
     ctx.globalAlpha = 1;
   }
+}
+
+// a bored spiky ball: half-asleep eyes; it whistles a little tune (♪) or does a big yawn
+function drawBoredBall(m, x, y, dark) {
+  const since = game.time - (m.boredAt || -9), yawner = movers.indexOf(m) % 2 === 1, yawning = yawner && since < 1.1;
+  for (const side of [-1, 1]) {
+    const ex = x + side * 5, ey = y - 3;
+    if (yawning) { ctx.strokeStyle = dark; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ex - 3, ey); ctx.lineTo(ex + 3, ey); ctx.stroke(); continue; }
+    ctx.fillStyle = "#f4f0d0"; ctx.strokeStyle = dark; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(ex, ey, 3.6, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#9a1d1d"; ctx.beginPath(); ctx.arc(ex + 0.5, ey - (yawner ? 0 : 1.5), 1.7, 0, 7); ctx.fill(); // rolling its eyes up
+    ctx.fillStyle = "#6e5a3a"; ctx.beginPath(); ctx.arc(ex, ey, 3.8, Math.PI, 0); ctx.fill(); // heavy, bored eyelids
+    ctx.strokeStyle = dark; ctx.beginPath(); ctx.moveTo(ex - 3.8, ey); ctx.lineTo(ex + 3.8, ey); ctx.stroke();
+  }
+  ctx.strokeStyle = dark; ctx.lineWidth = 1.5; ctx.fillStyle = "#3a0a0a";
+  if (yawning) { // a big slow yawn
+    const open = Math.sin(Math.min(1, since / 1.1) * Math.PI) * 5 + 1;
+    ctx.beginPath(); ctx.ellipse(x, y + 5, 4, open, 0, 0, 7); ctx.fill(); ctx.stroke();
+  } else if (!yawner) { // pursed lips, whistling
+    ctx.beginPath(); ctx.arc(x + 2, y + 5, 1.8, 0, 7); ctx.fill(); ctx.stroke();
+    if (since < 1.4) for (let k = 0; k < 3; k++) { // little music notes floating away
+      const ph = since / 1.4 - k * 0.2;
+      if (ph < 0 || ph > 1) continue;
+      ctx.globalAlpha = 1 - ph;
+      uglyText(k % 2 ? "♫" : "♪", x + 12 + ph * 16 + k * 4, y - 6 - ph * 22, 12, "#fffbe0", "center", 0.2);
+    }
+    ctx.globalAlpha = 1;
+  } else { ctx.beginPath(); ctx.moveTo(x - 4, y + 5); ctx.lineTo(x + 4, y + 5); ctx.stroke(); } // a flat, bored mouth
+}
+
+// he licks the screen: a huge slimy tongue squished flat against the glass, wiping side to side
+function drawScreenLick(t, k, sx, sy) {
+  const w = 70 * k + 10, h = 95 * k + 10, x = sx + Math.sin(t * 9) * 26 * k, y = sy - 30 - 40 * k;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, k * 1.5);
+  ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(sx - 12, sy + 10);
+  ctx.quadraticCurveTo(x - w, y + h * 0.3, x - w * 0.8, y - h * 0.4);
+  ctx.quadraticCurveTo(x, y - h * 0.9, x + w * 0.8, y - h * 0.4);
+  ctx.quadraticCurveTo(x + w, y + h * 0.3, sx + 12, sy + 10);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "rgba(47, 74, 12, 0.6)"; ctx.lineWidth = 4; // the groove down the middle
+  ctx.beginPath(); ctx.moveTo(x, y - h * 0.55); ctx.quadraticCurveTo(x + 4, y, sx, sy); ctx.stroke();
+  ctx.fillStyle = "rgba(240, 255, 200, 0.7)"; // wet shine and bumps
+  ctx.beginPath(); ctx.ellipse(x - w * 0.4, y - h * 0.35, w * 0.18, h * 0.08, -0.6, 0, 7); ctx.fill();
+  for (let i = 0; i < 8; i++) { ctx.beginPath(); ctx.arc(x + (rnd(i, 5) - 0.5) * w * 1.1, y - h * 0.3 + rnd(i, 6) * h * 0.5, 2.5, 0, 7); ctx.fill(); }
+  ctx.restore();
 }
 
 function drawGoo() {
@@ -1726,6 +1942,7 @@ function draw() {
     ctx.beginPath(); ctx.ellipse(g.x - g.r * 0.3, g.y - g.r * 0.35, g.r * 0.25, g.r * 0.12, -0.5, 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  if (slime.screenLick > 0 && game.state === "playing") drawScreenLick(t, slime.screenLick, slime.x + SIZE / 2 - camX, slime.y + SIZE / 2 - camY);
 
   // HUD
   const L = game.mode === "run" ? game.floor : LEVELS[game.index];
