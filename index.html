@@ -2,17 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <!-- phones: no zooming, no scrolling, fill the screen -->
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- phones: no zooming, no scrolling; stay clear of the notch -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <!-- "Add to Home Screen" opens it full screen, with no browser bars -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="SLIME BALL">
   <title>SLIME BALL</title>
   <style>
     html, body { margin: 0; height: 100%; background: #2b2416; overflow: hidden; overscroll-behavior: none; }
-    body { display: flex; align-items: center; justify-content: center; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    body { height: 100dvh; display: flex; align-items: center; justify-content: center; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     canvas {
       width: min(100vw, 177.78vh); height: auto; aspect-ratio: 16 / 9;
       image-rendering: pixelated; border: 6px dashed #8b7a2b; box-sizing: border-box;
       touch-action: none; -webkit-tap-highlight-color: transparent;
     }
+    /* phones: no border, every pixel counts */
+    @media (pointer: coarse) { canvas { border: none; } }
     /* phones held upright: ask to turn sideways */
     #rotate {
       display: none; position: fixed; inset: 0; background: #2b2416; color: #8fd13a;
@@ -26,8 +33,26 @@
 <body>
   <canvas id="game" width="960" height="540"></canvas>
   <div id="rotate">turn your phone sideways ↻<small>SLIME BALL needs room to ooze</small></div>
-  <script src="levels.js?v=52"></script>
-  <script src="rooms.js?v=52"></script>
-  <script src="game.js?v=52"></script>
+  <script>
+    // fit the game into the part of the screen you can actually see
+    // (phone browsers hide part of the page behind their address and tab bars)
+    (function () {
+      const c = document.getElementById("game");
+      function fit() {
+        const v = window.visualViewport;
+        const w = v ? v.width : innerWidth, h = v ? v.height : innerHeight;
+        document.body.style.height = h + "px";
+        c.style.width = Math.floor(Math.min(w, h * 16 / 9)) + "px";
+        scrollTo(0, 0);
+      }
+      fit();
+      addEventListener("resize", fit);
+      addEventListener("orientationchange", () => setTimeout(fit, 300));
+      if (window.visualViewport) visualViewport.addEventListener("resize", fit);
+    })();
+  </script>
+  <script src="levels.js?v=53"></script>
+  <script src="rooms.js?v=53"></script>
+  <script src="game.js?v=53"></script>
 </body>
 </html>
