@@ -73,6 +73,12 @@ const Sound = {
   ac: null,
   muted: false,
   unlock() {
+    // on some Macs the sound's clock slowly falls behind the real clock, so sounds come later and later.
+    // if that happened, throw the old sound engine away and start a fresh one (key presses call this)
+    if (this.ac && this.behind() > 0.3) {
+      try { this.ac.close(); } catch (e) {}
+      this.ac = null; this.sfx = null; this.clock0 = null; this.restarts = (this.restarts || 0) + 1;
+    }
     if (!this.ac) this.ac = new (window.AudioContext || window.webkitAudioContext)();
     if (!this.sfx) {
       // all sound effects go through a volume knob and a limiter (so loud splats don't crackle)
@@ -88,6 +94,13 @@ const Sound = {
         if (!this.greeted) { this.greeted = true; this.bloop(0, 300, 0.15, 0.08); }
       }).catch(() => {});
     }
+  },
+  // how many seconds the sound's clock has fallen behind the real clock
+  behind() {
+    if (!this.ac || this.ac.state !== "running") { this.clock0 = null; return 0; }
+    const now = performance.now() / 1000;
+    if (!this.clock0) this.clock0 = { wall: now, audio: this.ac.currentTime };
+    return (now - this.clock0.wall) - (this.ac.currentTime - this.clock0.audio);
   },
   // is sound actually playing? (browsers block it until you click or press a key)
   on() { return !!this.ac && this.ac.state === "running"; },
@@ -1823,11 +1836,45 @@ function drawTitle(t) {
 }
 
 let last = performance.now();
+// add ?debug to the address to see how the sound is doing (bottom left)
+const DEBUG = location.search.includes("debug");
+const dbg = { frames: 0, fps: 0, t0: performance.now(), clock: null, started: 0, ended: 0 };
+function drawDebug(now) {
+  dbg.frames++;
+  if (now - dbg.t0 > 1000) { dbg.fps = dbg.frames; dbg.frames = 0; dbg.t0 = now; }
+  const ac = Sound.ac;
+  let line = `fps ${dbg.fps}   sound: ${ac ? ac.state : "not started"}`;
+  if (ac && ac.state === "running") {
+    const behind = Sound.behind();
+    const ms = (x) => (x === undefined ? "?" : Math.round(x * 1000));
+    line += `   behind: ${behind.toFixed(1)}s   latency: ${ms(ac.baseLatency)}+${ms(ac.outputLatency)} ms   playing: ${dbg.started - dbg.ended}   restarts: ${Sound.restarts || 0}`;
+  }
+  ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(0, H - 26, W, 26);
+  ctx.font = "15px monospace"; ctx.textAlign = "left"; ctx.fillStyle = "#7fff7f"; ctx.fillText(line, 8, H - 8);
+}
+if (DEBUG) { // count sounds that start and finish
+  const unlock = Sound.unlock.bind(Sound);
+  Sound.unlock = () => {
+    const old = Sound.ac;
+    unlock();
+    if (!Sound.ac || Sound.ac === old) return;
+    dbg.started = dbg.ended = 0;
+    for (const fn of ["createOscillator", "createBufferSource"]) {
+      const make = Sound.ac[fn].bind(Sound.ac);
+      Sound.ac[fn] = (...a) => {
+        const n = make(...a), start = n.start.bind(n);
+        n.start = (...b) => { dbg.started++; n.addEventListener("ended", () => dbg.ended++); return start(...b); };
+        return n;
+      };
+    }
+  };
+}
 function loop(now) {
   const dt = Math.min(1 / 30, (now - last) / 1000);
   last = now;
   update(dt);
   draw();
+  if (DEBUG) drawDebug(now);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
