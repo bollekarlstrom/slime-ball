@@ -58,7 +58,11 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => { keys[e.code] = false; });
 // some browsers (Safari) only allow sound after a click or tap, so those turn it on too
-for (const ev of ["pointerdown", "touchend", "click"]) addEventListener(ev, () => Sound.unlock());
+for (const ev of ["pointerdown", "touchend", "click"]) addEventListener(ev, () => { Sound.unlock(); if (typeof game !== "undefined") game.clicked = true; });
+addEventListener("blur", () => {
+  for (const k in keys) keys[k] = false;
+  if (typeof game !== "undefined" && game.state === "playing") game.pause();
+});
 const held = {
   left: () => keys.ArrowLeft || keys.KeyA,
   right: () => keys.ArrowRight || keys.KeyD,
@@ -1541,8 +1545,10 @@ const secs = (x) => x.toFixed(1) + "s";
 
 // ---- the game -----------------------------------------------------------
 const BEST_KEY = "slimeball-best-depth";
+const PAUSE_MENU = ["continue", "sound", "title"];
 const game = {
-  state: "title", // title | playing | replay | done | end | gameover
+  state: "click", // click | title | playing | paused | replay | done | end | gameover | pick
+  clicked: false, pauseChoice: 0, pausedFrom: 0,
   mode: "story",  // story (the 7 levels) | run (random floors, 3 lives)
   menu: 0,        // which mode is picked on the title screen
   index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
@@ -1595,6 +1601,17 @@ const game = {
     if (this.depth > this.best) { this.best = this.depth; this.newBest = true; localStorage.setItem(BEST_KEY, String(this.best)); }
     this.state = "gameover"; this.stateTime = 0;
   },
+  pause() {
+    this.pausedFrom = this.stateTime; this.pauseChoice = 0;
+    this.state = "paused"; this.stateTime = 0;
+    for (const k in keys) keys[k] = false; // forget keys that were held down
+  },
+  resume() { this.state = "playing"; this.stateTime = this.pausedFrom || 0; },
+  quitToTitle() {
+    // giving up a run still counts how deep you got
+    if (this.mode === "run" && this.depth > this.best) { this.best = this.depth; localStorage.setItem(BEST_KEY, String(this.best)); }
+    this.twist = null; this.state = "title"; this.stateTime = 0;
+  },
   finishLevel() {
     if (this.state !== "playing") return;
     Sound.win();
@@ -1614,8 +1631,24 @@ function update(dt) {
   game.shake = Math.max(0, game.shake - dt);
   const go = pressed.Space || pressed.Enter;
   if (pressed.KeyM) { Sound.muted = !Sound.muted; }
+  if ((pressed.Escape || pressed.KeyP) && game.state === "playing") { game.pause(); for (const k in pressed) delete pressed[k]; return; }
 
-  if (game.state === "title") {
+  if (game.state === "click") { // waiting for the first click (on itch.io the game sits in a box that needs a click first)
+    if (game.clicked || Object.keys(pressed).length) { game.state = "title"; game.stateTime = 0; }
+  }
+  else if (game.state === "paused") {
+    const n = PAUSE_MENU.length;
+    if (pressed.ArrowUp || pressed.KeyW) game.pauseChoice = (game.pauseChoice + n - 1) % n;
+    if (pressed.ArrowDown || pressed.KeyS) game.pauseChoice = (game.pauseChoice + 1) % n;
+    if (pressed.Escape || pressed.KeyP) game.resume();
+    else if (go) {
+      const pickd = PAUSE_MENU[game.pauseChoice];
+      if (pickd === "continue") game.resume();
+      else if (pickd === "sound") Sound.muted = !Sound.muted;
+      else if (pickd === "title") game.quitToTitle();
+    }
+  }
+  else if (game.state === "title") {
     if (pressed.ArrowUp || pressed.KeyW || pressed.ArrowDown || pressed.KeyS || pressed.ArrowLeft || pressed.KeyA || pressed.ArrowRight || pressed.KeyD) {
       game.menu = 1 - game.menu;
       if (Sound.on() && !Sound.muted) Sound.bloop(0, 400 + game.menu * 200, 0.08, 0.05);
@@ -1650,6 +1683,7 @@ function draw() {
   const t = game.time;
   ctx.fillStyle = "#2b2416"; ctx.fillRect(0, 0, W, H);
   if (game.state === "title") return drawTitle(t);
+  if (game.state === "click") return drawClickToPlay(t);
 
   // camera follows the slime; small levels sit in the middle
   const lw = cols * T, lh = rows * T;
@@ -1780,6 +1814,16 @@ function draw() {
     drawResult(320);
     if (Math.floor(t * 2) % 2) uglyText("press SPACE to slither on", W / 2, 420, 24, "#fffbe0", "center", 0.03);
   }
+  if (game.state === "paused") {
+    ctx.fillStyle = "rgba(25, 20, 8, 0.72)"; ctx.fillRect(0, 0, W, H);
+    uglyText("PAUSED", W / 2, 170, 64, "#8fd13a", "center", -0.05 + Math.sin(t * 2) * 0.02);
+    const labels = { continue: "CONTINUE", sound: Sound.muted ? "SOUND: OFF" : "SOUND: ON", title: "BACK TO TITLE" };
+    PAUSE_MENU.forEach((id, i) => {
+      const on = i === game.pauseChoice;
+      uglyText((on ? "▶ " : "") + labels[id], W / 2, 260 + i * 52, on ? 34 : 26, on ? "#9be03a" : "rgba(255,251,224,0.7)", "center", on ? -0.03 : 0);
+    });
+    uglyText("↑ ↓ to choose, SPACE to pick, ESC to keep playing", W / 2, 450, 18, "#fffbe0", "center", 0);
+  }
   if (game.state === "gameover") {
     ctx.fillStyle = "rgba(40, 10, 10, 0.7)"; ctx.fillRect(0, 0, W, H);
     uglyText("OUT OF SLIME", W / 2, 190, 64, "#ff7a5a", "center", -0.05);
@@ -1808,6 +1852,22 @@ function drawResult(y) {
 }
 function pick2(a, i) { return a[i % a.length]; }
 
+function drawClickToPlay(t) {
+  ctx.fillStyle = "#b5ad44"; ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = `rgba(80, 60, 20, ${0.1 + rnd(i, 1) * 0.15})`;
+    ctx.beginPath(); ctx.arc(rnd(i, 2) * W, rnd(i, 3) * H, 10 + rnd(i, 4) * 60, 0, 7); ctx.fill();
+  }
+  uglyText("SLIME BALL", W / 2, 190, 96, "#8fd13a", "center", -0.06 + Math.sin(t * 2) * 0.02);
+  const pop = 1 + Math.sin(t * 5) * 0.06;
+  ctx.save(); ctx.translate(W / 2, 330); ctx.scale(pop, pop);
+  ctx.fillStyle = "#3d4a1e"; ctx.strokeStyle = "#2a1a08"; ctx.lineWidth = 5;
+  wobblyRect(-190, -48, 380, 90, 11, 5); ctx.fill(); ctx.stroke();
+  uglyText("CLICK TO PLAY", 0, 14, 44, "#f4e04a", "center", -0.02);
+  ctx.restore();
+  uglyText("(it turns the sound on too)", W / 2, 420, 18, "#fffbe0", "center", 0.02);
+}
+
 function drawTitle(t) {
   ctx.fillStyle = "#b5ad44"; ctx.fillRect(0, 0, W, H);
   for (let i = 0; i < 40; i++) {
@@ -1823,7 +1883,7 @@ function drawTitle(t) {
   drawSlime(t);
   ctx.restore();
   uglyText("← → move     SPACE / ↑ jump     jump into walls & ceilings to stick", W / 2, 430, 18, "#f4e04a");
-  uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute", W / 2, 458, 16, "#f4e04a");
+  uglyText("↑ ↓ / ← → crawl while stuck     X = tongue     R = give up     M = mute     ESC / P = pause", W / 2, 458, 16, "#f4e04a");
   // pick a mode with ↑ ↓, start with SPACE
   const opts = ["STORY MODE", "RUN MODE"];
   opts.forEach((o, i) => {
