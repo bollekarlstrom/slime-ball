@@ -108,7 +108,7 @@ function syncTouchKeys() { // called every frame
 // a finger just touched down: the menus, and the pause button
 function onTap(p) {
   const st = game.state;
-  if (st === "title") { if (p.y > 470) { game.menu = p.x < W / 2 ? 0 : 1; pressed.Enter = true; } }
+  if (st === "title") { game.menu = p.x < W / 2 ? 0 : 1; pressed.Enter = true; } // anywhere: left half story, right half run
   else if (st === "playing") { if (Math.hypot(p.x - PAUSE_BTN.x, p.y - PAUSE_BTN.y) < PAUSE_BTN.r * 1.8) pressed.Escape = true; }
   else if (st === "paused") {
     const i = PAUSE_MENU.findIndex((_, k) => Math.abs(p.y - (250 + k * 52)) < 26 && Math.abs(p.x - W / 2) < 220);
@@ -135,6 +135,8 @@ function onTouch(e) {
   }
 }
 for (const ev of ["touchstart", "touchmove", "touchend", "touchcancel"]) canvas.addEventListener(ev, onTouch, { passive: false });
+// a mouse click works like a tap on the menus too
+canvas.addEventListener("mousedown", (e) => { if (game.state !== "playing") onTap(toCanvas(e)); });
 
 function drawTouchControls() {
   const dark = "#1e160a";
@@ -2220,7 +2222,7 @@ function drawTitle(t) {
     uglyText((on ? "▶ " : "") + o, ox, 505, on ? 30 : 22, on ? "#9be03a" : "rgba(255,251,224,0.6)", "center", on ? -0.03 : 0);
   });
   uglyText(game.menu === 0 ? "the 7 levels" : `random floors, 3 lives${game.best ? "  -  best: depth " + game.best : ""}`, W / 2, 532, 15, "#fffbe0", "center", 0);
-  if (Math.floor(t * 2) % 2) uglyText(touch.on ? "tap STORY MODE or RUN MODE to start oozing" : "← → to pick, SPACE to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
+  if (Math.floor(t * 2) % 2) uglyText(touch.on ? "tap the LEFT side for story, the RIGHT side for run" : "← → to pick, SPACE (or click) to start oozing", W / 2, 248, 18, "#fffbe0", "center", 0.02);
   uglyText(Sound.muted ? "sound: MUTED (press M)" : Sound.on() ? "sound: ON" : "sound: OFF - click here to turn it on", 16, 30, 20, Sound.on() && !Sound.muted ? "#9be03a" : "#ff9a7a", "left", 0);
 }
 
