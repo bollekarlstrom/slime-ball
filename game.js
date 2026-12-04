@@ -35,7 +35,6 @@ const UPGRADES = {
 // from depth 2, every floor gets a random surprise
 const TWISTS = {
   slippery: { name: "SLIPPERY SEWER", text: "the floor is slick. you slide!" },
-  dark:     { name: "LIGHTS OUT",     text: "you can only see close to you" },
   goo:      { name: "RISING GOO",     text: "toxic goo is filling up. hurry!" },
   floaty:   { name: "LOW GRAVITY",    text: "everything is floaty" },
   balls:    { name: "ANGRY BALLS",    text: "the spiky balls are fast and furious" },
@@ -1121,6 +1120,7 @@ function drawSlime(t, s = slime) {
   ctx.save();
   ctx.translate(ax, ay);
   ctx.scale(s.sx, s.sy);
+  if (look === "bouncy") { const b = Math.sin(t * 10) * 0.06; ctx.scale(1 + b, 1 - b); } // BOUNCY: always going boing-boing
   const ox = cx - ax, oy = s.y + SIZE / 2 - ay;
   // body: a lumpy, boiling blob
   ctx.beginPath();
@@ -1141,6 +1141,18 @@ function drawSlime(t, s = slime) {
     ctx.fillStyle = "rgba(255,255,255,0.85)";
     ctx.beginPath(); ctx.ellipse(ox - 6, oy - 8, 6, 3.5, -0.5, 0, 7); ctx.fill();
     ctx.beginPath(); ctx.arc(ox + 7, oy - 9, 1.8, 0, 7); ctx.fill();
+  } else if (look === "bouncy") { // BOUNCY: a shiny green bouncy ball, with stripes like a rubber ball
+    ctx.fillStyle = `rgb(${r1 - 20}, ${Math.min(255, g1 + 15)}, ${b1})`; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = "#2f4a0c"; ctx.stroke();
+    ctx.save(); ctx.clip();
+    ctx.strokeStyle = "rgba(47, 100, 12, 0.75)"; ctx.lineWidth = 3.5; // two curved stripes around the ball
+    ctx.beginPath(); ctx.ellipse(ox, oy + 3, r * 1.05, r * 0.45, 0, 0, Math.PI); ctx.stroke();
+    ctx.strokeStyle = "rgba(200, 245, 120, 0.8)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(ox, oy + 7, r * 1.05, r * 0.45, 0, 0.2, Math.PI - 0.2); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = "rgba(255, 255, 240, 0.9)"; // a big glossy shine
+    ctx.beginPath(); ctx.ellipse(ox - 6, oy - 8, 5.5, 3.2, -0.5, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox + 6, oy - 10, 1.6, 0, 7); ctx.fill();
   } else {
     // EXTRA STICKY: a darker, gloopier green
     ctx.fillStyle = look === "sticky" ? `rgb(${r1 - 50}, ${g1 - 45}, ${b1})` : `rgb(${r1}, ${g1}, ${b1})`;
@@ -1178,16 +1190,14 @@ function drawSlime(t, s = slime) {
     ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(tx + wag, ty + 1, 3, 0, 7); ctx.fill(); ctx.stroke();
   }
-  if (look === "bouncy") { // BOUNCY: a boingy spring on his head with a ball on top
-    const top = s.y + SIZE / 2 - (SIZE / 2 + 3) * s.sy, h = 12 + Math.sin(t * 9) * 3, bx = cx + Math.sin(t * 4.5) * 2;
-    for (const [col, w] of [["#2a2a2a", 3.5], ["#e0e0d0", 1.8]]) { // a shiny metal spring
-      ctx.strokeStyle = col; ctx.lineWidth = w;
-      ctx.beginPath(); ctx.moveTo(cx, top + 2);
-      for (let k = 1; k <= 6; k++) ctx.lineTo(cx + (k % 2 ? 4 : -4) + (bx - cx) * k / 6, top + 2 - h * k / 6);
-      ctx.stroke();
+  if (look === "bouncy" && !s.stuck) { // ...and green "boing" lines under him
+    const k = (Math.sin(t * 10) + 1) / 2, by = s.y + SIZE + 3;
+    ctx.strokeStyle = `rgba(143, 209, 58, ${0.35 + k * 0.5})`; ctx.lineWidth = 2; ctx.lineCap = "round";
+    for (const side of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(cx + side * (13 + k * 3), by - 4, 5 + k * 2, side < 0 ? Math.PI * 0.55 : Math.PI * 0.05, side < 0 ? Math.PI * 0.95 : Math.PI * 0.45); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + side * (5 + k * 2), by + 1); ctx.lineTo(cx + side * (9 + k * 4), by + 4); ctx.stroke();
     }
-    ctx.fillStyle = "#f4e04a"; ctx.strokeStyle = "#5a4a10"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(bx, top - h - 2, 4.5, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.lineCap = "butt";
   }
   if (look === "life") { // EXTRA LIFE: a floating heart
     const hx = cx, hy = s.y - 10 + Math.sin(t * 3) * 2, k = 1.1;
@@ -1649,13 +1659,6 @@ function draw() {
   if (twist("goo") && !replay) drawRisingGoo(t);
   drawPopups();
   ctx.restore();
-  // LIGHTS OUT: everything is dark except a circle around the slime
-  if (twist("dark") && game.state === "playing") {
-    const sx = slime.x + SIZE / 2 - camX, sy = slime.y + SIZE / 2 - camY;
-    const g = ctx.createRadialGradient(sx, sy, 60, sx, sy, 170);
-    g.addColorStop(0, "rgba(10, 8, 4, 0)"); g.addColorStop(1, "rgba(10, 8, 4, 0.97)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  }
 
   // goo splattered on the screen
   for (const g of screenGoo) {
