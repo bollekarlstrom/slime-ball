@@ -1332,16 +1332,23 @@ function drawSlime(t, s = slime) {
   drawFace(t, s, cx, look, grip, mood);
   if (tip && s.idleTip) drawTongue();
   const my = s.y + SIZE / 2 + 6 * s.sy;
-  if (look === "tongue" && !tip && mood !== "yawn" && mood !== "panting") { // LONG TONGUE: it just hangs out of his mouth, all the time
-    const wag = Math.sin(t * 6) * 3, tx = cx + 2 + s.face * 4, ty = my + 13;
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(cx + 1, my + 1); ctx.quadraticCurveTo(cx + s.face * 6 + wag, my + 7, tx + wag, ty); ctx.stroke();
-    ctx.strokeStyle = "#8fd13a"; ctx.lineWidth = 4.5;
-    ctx.beginPath(); ctx.moveTo(cx + 1, my + 1); ctx.quadraticCurveTo(cx + s.face * 6 + wag, my + 7, tx + wag, ty); ctx.stroke();
-    ctx.lineCap = "butt";
-    ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(tx + wag, ty + 1, 3, 0, 7); ctx.fill(); ctx.stroke();
+  if (look === "tongue" && !tip && !s.bit && mood !== "yawn" && mood !== "panting" && mood !== "asleep") {
+    // LONG TONGUE: like a lizard, his tongue slides out... wiggles... and slurps back in, over and over
+    const c = (t * 0.9) % 1; // one in-and-out every ~1.1 seconds
+    const out = c < 0.2 ? c / 0.2 : c < 0.45 ? 1 : c < 0.6 ? 1 - (c - 0.45) / 0.15 : 0;
+    if (out > 0) {
+      const len = out * 16, wig = c > 0.2 && c < 0.45 ? Math.sin(t * 40) * 2 : 0;
+      const x0 = cx + s.face * 3, y0 = my + 1, x1 = x0 + s.face * len, y1 = y0 + len * 0.25 + wig;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, y0 + 2 - wig, x1, y1); ctx.stroke();
+      ctx.strokeStyle = "#8fd13a"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, y0 + 2 - wig, x1, y1); ctx.stroke();
+      ctx.lineCap = "butt";
+      ctx.fillStyle = "#8fd13a"; ctx.strokeStyle = "#2f4a0c"; ctx.lineWidth = 1.5; // a gloopy tip
+      ctx.beginPath(); ctx.arc(x1, y1, 2.2 + out, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(230, 255, 180, 0.7)"; ctx.beginPath(); ctx.arc(x1 - 0.8, y1 - 1, 0.9, 0, 7); ctx.fill();
+    }
   }
   if (look === "bouncy" && !s.stuck) { // ...and green "boing" lines under him
     const k = (Math.sin(t * 10) + 1) / 2, by = s.y + SIZE + 3;
