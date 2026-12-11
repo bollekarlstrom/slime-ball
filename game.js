@@ -1834,51 +1834,20 @@ function drawReplay(t) {
   });
 }
 
-// ---- the ghost of your best run (story mode) -------------------------------
-// every try at a level is recorded from start to finish (splats included). Finish faster
-// than ever before and it's saved; next time that run plays alongside you as a see-through ghost.
-const GHOST_HZ = 15;
-let ghostTrack = [], ghostClock = 0, bestGhost = null, lastResult = null;
-const ghostKey = (i) => `slimeball-ghost-${i}`;
-function loadBestGhost(i) {
-  try { const g = JSON.parse(localStorage.getItem(ghostKey(i))); return g && g.track && g.track.length ? g : null; } catch (e) { return null; }
+// ---- your best time on each level (story mode) -----------------------------
+// (saved under the old "ghost" name, so best times from before still count)
+let bestTime = null, lastResult = null;
+const bestTimeKey = (i) => `slimeball-ghost-${i}`;
+function loadBestTime(i) {
+  try { const b = JSON.parse(localStorage.getItem(bestTimeKey(i))); return b && b.time > 0 ? b.time : null; } catch (e) { return null; }
 }
-function recordGhost(dt) {
-  ghostClock += dt;
-  while (ghostClock >= 1 / GHOST_HZ) {
-    ghostClock -= 1 / GHOST_HZ;
-    const s = slime, tip = tongueTip(s);
-    ghostTrack.push(s.dead ? [-1] : [Math.round(s.x), Math.round(s.y), Math.round(s.sx * 100) / 100, Math.round(s.sy * 100) / 100,
-      STUCK_CODES.indexOf(s.stuck), s.face, tip ? Math.round(tip.x) : -1, tip ? Math.round(tip.y) : -1]);
-  }
-}
-// where the best run's slime was at time t (null while it was a splat, or after it finished)
-function bestGhostAt(t) {
-  const f = bestGhost.track, k = t * GHOST_HZ;
-  if (k >= f.length - 1) return null;
-  const i = Math.floor(k), A = f[i], u = k - i;
-  if (A[0] < 0) return null;
-  let B = f[i + 1];
-  if (B[0] < 0 || Math.hypot(B[0] - A[0], B[1] - A[1]) > 80) B = A; // don't slide across a respawn
-  return { x: A[0] + (B[0] - A[0]) * u, y: A[1] + (B[1] - A[1]) * u, sx: A[2], sy: A[3], stuck: STUCK_CODES[A[4]], face: A[5],
-    vx: 0, vy: 0, grip: 1, dead: false, ghost: true, tip: A[6] >= 0 ? { x: A[6], y: A[7] } : null };
-}
-function saveBestRun(time) {
-  const prev = bestGhost ? bestGhost.time : null, record = prev === null || time < prev;
+function saveBestTime(time) {
+  const prev = bestTime, record = prev === null || time < prev;
   lastResult = { time, prev, record };
   if (record) {
-    bestGhost = { time: Math.round(time * 100) / 100, track: ghostTrack };
-    try { localStorage.setItem(ghostKey(game.index), JSON.stringify(bestGhost)); } catch (e) { /* storage full: keep it for this session */ }
+    bestTime = Math.round(time * 100) / 100;
+    try { localStorage.setItem(bestTimeKey(game.index), JSON.stringify({ time: bestTime })); } catch (e) { /* storage full: keep it for this session */ }
   }
-}
-function drawBestGhost(t) {
-  const g = bestGhostAt(levelTime);
-  if (!g) return;
-  ctx.globalAlpha = 0.38;
-  drawSlime(t, g);
-  ctx.globalAlpha = 0.7;
-  uglyText("BEST", g.x + SIZE / 2, g.y - 10, 12, "#fffbe0", "center", 0);
-  ctx.globalAlpha = 1;
 }
 const secs = (x) => x.toFixed(1) + "s";
 
@@ -1896,7 +1865,7 @@ const game = {
     this.mode = "story"; this.twist = null;
     this.index = i;
     loadLevel(i);
-    ghostTrack = []; ghostClock = 0; bestGhost = loadBestGhost(i); lastResult = null;
+    bestTime = loadBestTime(i); lastResult = null;
     this.state = "playing"; this.stateTime = 0;
   },
   startRun() {
@@ -1954,7 +1923,7 @@ const game = {
   finishLevel() {
     if (this.state !== "playing") return;
     Sound.win();
-    if (this.mode === "story") saveBestRun(levelTime);
+    if (this.mode === "story") saveBestTime(levelTime);
     comic(slime.x + SIZE / 2, slime.y - 16, ["WHEEE!", "BLUB BLUB!", "FLUSH!", "SEE YA!"], true);
     recordFrame(0, true); endAttempt(false);
     startReplay();
@@ -2013,7 +1982,6 @@ function update(dt) {
     levelTime += pdt;
     if (twist("goo") && !slime.dead) game.gooY -= game.gooSpeed * pdt;
     updateSlime(pdt);
-    if (game.mode === "story") recordGhost(pdt);
     updateGoo(pdt);
   }
   for (const k in pressed) delete pressed[k];
@@ -2041,7 +2009,6 @@ function draw() {
   drawGoo();
   // in the replay the spiky balls move along with the try that made it
   drawMovers(replay ? attempts[attempts.length - 1].t0 + replay.t : levelTime);
-  if (!replay && game.mode === "story" && bestGhost && game.state === "playing") drawBestGhost(t);
   if (replay) drawReplay(t); else if (!(slime.invuln > 0 && Math.floor(t * 16) % 2)) drawSlime(t);
   if (twist("goo") && !replay) drawRisingGoo(t);
   drawPopups();
@@ -2091,11 +2058,11 @@ function draw() {
   } else {
     uglyText(`LEVEL ${game.index + 1}: ${L.name}`, 16, 34, 22, "#f4e04a", "left", -0.02);
     uglyText(`splats: ${game.deaths}`, W - 16, 32, 18, "#ff9a7a", "right", 0.03);
-    // the clock, racing your best run: green while you're ahead, red once the ghost has finished
+    // the clock, racing your best run: green while you're ahead of your best time, red once you've passed it
     if (game.state === "playing") {
-      const behind = bestGhost && levelTime > bestGhost.time;
-      uglyText(`time ${secs(levelTime)}`, 16, 60, 18, behind ? "#ff7a5a" : bestGhost ? "#9be03a" : "#fffbe0", "left", 0);
-      if (bestGhost) uglyText(`best ${secs(bestGhost.time)}`, 120, 60, 16, "#d8d0a0", "left", 0);
+      const behind = bestTime !== null && levelTime > bestTime;
+      uglyText(`time ${secs(levelTime)}`, 16, 60, 18, behind ? "#ff7a5a" : bestTime !== null ? "#9be03a" : "#fffbe0", "left", 0);
+      if (bestTime !== null) uglyText(`best ${secs(bestTime)}`, 120, 60, 16, "#d8d0a0", "left", 0);
     }
   }
   if (Sound.muted) uglyText("MUTED (press M)", W - 16, 56, 16, "#fffbe0", "right", -0.02);
@@ -2182,14 +2149,14 @@ function draw() {
     if (game.stateTime > 0.8 && Math.floor(t * 2) % 2) uglyText("press SPACE", W / 2, 430, 24, "#fffbe0");
   }
 }
-// your time, and how it went against your ghost
+// your time, and how it compares to your best
 function drawResult(y) {
   const r = lastResult;
   if (!r) return;
   uglyText(`time: ${secs(r.time)}`, W / 2, y, 26, "#fffbe0", "center", 0.02);
-  const msg = r.prev === null ? ["your ghost will race you next time", "#d8d0a0"]
-    : r.record ? [`NEW RECORD! ${secs(r.prev - r.time)} faster than your ghost`, "#9be03a"]
-    : [`your ghost was ${secs(r.time - r.prev)} faster`, "#ff9a7a"];
+  const msg = r.prev === null ? ["that's your time to beat", "#d8d0a0"]
+    : r.record ? [`NEW RECORD! ${secs(r.prev - r.time)} faster than your best`, "#9be03a"]
+    : [`${secs(r.time - r.prev)} slower than your best`, "#ff9a7a"];
   uglyText(msg[0], W / 2, y + 32, r.record && r.prev !== null ? 24 : 20, msg[1], "center", r.record ? -0.03 : 0);
 }
 function pick2(a, i) { return a[i % a.length]; }
