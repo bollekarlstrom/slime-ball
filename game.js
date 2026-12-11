@@ -596,7 +596,7 @@ function updateSlime(dt) {
     s.deadTimer -= dt;
     if (s.deadTimer <= 0 && game.mode === "run" && game.lives <= 0) return game.runOver();
     if (s.deadTimer <= 0 && twist("goo")) game.gooY = Math.max(game.gooY, rows * T + 30); // the goo sinks back down
-    if (s.deadTimer <= 0) { spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
+    if (s.deadTimer <= 0) { if (game.mode !== "run" && LEVELS[game.index].tidy) dryStains(); spawn(); slime.sx = 2.2; slime.sy = 0.15; splat(slime.x + SIZE / 2, slime.y + SIZE, 10); Sound.reform(); }
     return;
   }
   s.detachTimer -= dt;
@@ -1034,6 +1034,18 @@ function addStain(where) {
   else if (where === "ceil") y = s.y; else y = s.y + SIZE;
   stains.push({ x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 10, r: 4 + Math.random() * 7 });
   if (stains.length > 500) stains.shift();
+}
+// levels marked "tidy" (the narrow ones) clean up a bit before every new try: goo on the spikes goes away
+// so you can see them, and the rest dries to a few faint marks (marks from older tries disappear)
+function dryStains() {
+  const nearSpike = (st) => {
+    const c0 = Math.floor((st.x - st.r - 16) / T), c1 = Math.floor((st.x + st.r + 16) / T);
+    const r0 = Math.floor((st.y - st.r) / T), r1 = Math.floor((st.y + st.r) / T);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if ("^v<>".includes(tileAt(c, r))) return true;
+    return false;
+  };
+  stains = stains.filter((st) => !st.dry && !nearSpike(st) && Math.random() < 0.4);
+  for (const st of stains) { st.dry = true; st.a = 0.3; st.r = Math.min(st.r, 8); }
 }
 function updateGoo(dt) {
   // goo flies, and sticks wherever it lands

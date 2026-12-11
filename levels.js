@@ -117,6 +117,7 @@ const LEVELS = [
   },
   {
     name: "The Pokey Chimney",
+    tidy: true, // narrow: clean up old slime before every new try, so you can see the spikes
     hint: "Spiky walls! Only stick where there are no spikes. SPACE jumps to the other wall.",
     map: [
       "##############################",
