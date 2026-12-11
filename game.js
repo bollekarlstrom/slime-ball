@@ -1853,6 +1853,10 @@ const secs = (x) => x.toFixed(1) + "s";
 
 // ---- the game -----------------------------------------------------------
 const BEST_KEY = "slimeball-best-depth";
+// browsers can block saving when the game sits inside another site's page (like itch.io): then just don't save
+function loadBestDepth() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBestDepth(d) { try { localStorage.setItem(BEST_KEY, String(d)); } catch (e) { /* only remembered until you close the game */ } }
+const DEMO = true; // shows the DEMO sticker; set to false for the full game
 const PAUSE_MENU = ["continue", "sound", "title"];
 const game = {
   state: "click", // click | title | playing | paused | replay | done | end | gameover | pick
@@ -1860,7 +1864,7 @@ const game = {
   mode: "story",  // story (the 7 levels) | run (random floors, 3 lives)
   menu: 0,        // which mode is picked on the title screen
   index: 0, deaths: 0, time: 0, stateTime: 0, shake: 0,
-  depth: 1, lives: 3, best: Number(localStorage.getItem(BEST_KEY)) || 0, newBest: false,
+  depth: 1, lives: 3, best: loadBestDepth(), newBest: false,
   start(i) {
     this.mode = "story"; this.twist = null;
     this.index = i;
@@ -1906,7 +1910,7 @@ const game = {
   },
   runOver() {
     // the deepest floor you got to counts (even if you didn't finish it)
-    if (this.depth > this.best) { this.best = this.depth; this.newBest = true; localStorage.setItem(BEST_KEY, String(this.best)); }
+    if (this.depth > this.best) { this.best = this.depth; this.newBest = true; saveBestDepth(this.best); }
     this.state = "gameover"; this.stateTime = 0;
   },
   pause() {
@@ -1917,7 +1921,7 @@ const game = {
   resume() { this.state = "playing"; this.stateTime = this.pausedFrom || 0; },
   quitToTitle() {
     // giving up a run still counts how deep you got
-    if (this.mode === "run" && this.depth > this.best) { this.best = this.depth; localStorage.setItem(BEST_KEY, String(this.best)); }
+    if (this.mode === "run" && this.depth > this.best) { this.best = this.depth; saveBestDepth(this.best); }
     this.twist = null; this.state = "title"; this.stateTime = 0;
   },
   finishLevel() {
@@ -2146,6 +2150,7 @@ function draw() {
     uglyText("a true champion of filth", W / 2, 255, 26, "#f4e04a", "center", 0.03);
     uglyText(`total splats: ${game.deaths}`, W / 2, 300, 22, "#ff9a7a");
     drawResult(345);
+    if (DEMO) uglyText("thanks for playing the demo!", W / 2, 480, 26, "#ff78b0", "center", -0.02);
     if (game.stateTime > 0.8 && Math.floor(t * 2) % 2) uglyText("press SPACE", W / 2, 430, 24, "#fffbe0");
   }
 }
@@ -2161,6 +2166,21 @@ function drawResult(y) {
 }
 function pick2(a, i) { return a[i % a.length]; }
 
+// a crooked sticker that says DEMO
+function drawDemoSticker(x, y, size = 1) {
+  if (!DEMO) return;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(0.16); ctx.scale(size, size);
+  ctx.fillStyle = "#fffbe0"; ctx.strokeStyle = "#2a1a08"; ctx.lineWidth = 4; ctx.lineJoin = "round";
+  ctx.beginPath();
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2, k = i % 2 ? 1 : 0.8;
+    ctx.lineTo(Math.cos(a) * 78 * k, Math.sin(a) * 46 * k);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  uglyText("DEMO", 0, 12, 34, "#ff78b0", "center", 0);
+  ctx.restore();
+}
+
 function drawClickToPlay(t) {
   ctx.fillStyle = "#b5ad44"; ctx.fillRect(0, 0, W, H);
   for (let i = 0; i < 40; i++) {
@@ -2168,6 +2188,7 @@ function drawClickToPlay(t) {
     ctx.beginPath(); ctx.arc(rnd(i, 2) * W, rnd(i, 3) * H, 10 + rnd(i, 4) * 60, 0, 7); ctx.fill();
   }
   uglyText("SLIME BALL", W / 2, 190, 96, "#8fd13a", "center", -0.06 + Math.sin(t * 2) * 0.02);
+  drawDemoSticker(850, 215);
   const pop = 1 + Math.sin(t * 5) * 0.06;
   ctx.save(); ctx.translate(W / 2, 330); ctx.scale(pop, pop);
   ctx.fillStyle = "#3d4a1e"; ctx.strokeStyle = "#2a1a08"; ctx.lineWidth = 5;
@@ -2185,6 +2206,7 @@ function drawTitle(t) {
   }
   uglyText("SLIME BALL", W / 2 + Math.sin(t * 3) * 4, 150, 96, "#8fd13a", "center", -0.06 + Math.sin(t * 2) * 0.02);
   uglyText("you are a slime. that's it. that's the game.", W / 2, 205, 22, "#fffbe0", "center", 0.02);
+  drawDemoSticker(850, 190);
   // a big demo slime bouncing on the title
   const by = 360 - SIZE - Math.abs(Math.sin(t * 3)) * 30;
   Object.assign(slime, { x: W / 2 - SIZE / 2, y: by, vx: 0, vy: 0, sx: 1 + (by > 330 ? 0.3 : 0), sy: 1 - (by > 330 ? 0.25 : 0), stuck: null, grip: 1, dead: false, face: Math.sin(t) > 0 ? 1 : -1 });
